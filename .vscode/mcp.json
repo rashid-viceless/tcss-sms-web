@@ -1,0 +1,9 @@
+
+{
+  "servers": {
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=yrdubvllxbleuwnsfnsp&read_only=true&features=database%2Cdocs"
+    }
+  }
+}
