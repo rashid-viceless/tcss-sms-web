@@ -36,7 +36,6 @@ const CLASS_OPTIONS = [
   "Grade 10",
 ];
 
-// Yahan apna school ka WhatsApp number likhein (e.g. "923001234567")
 const SCHOOL_WHATSAPP_NUMBER = "923473420584";
 
 function getBrowserSupabase() {
@@ -99,7 +98,7 @@ function buildWhatsAppShareUrl(slip: RegistrationSlip): string {
     `Amount: ${fmtRs(toNum(slip.amount))}`,
     `Date: ${fmtDate(slip.registration_date)}`,
   ];
-  if (schoolWa.length >= 11 && !schoolWa.includes("X")) {
+  if (schoolWa.length >= 11 && schoolWa.length <= 15 && !/x/i.test(schoolWa)) {
     lines.push(`School WhatsApp: https://wa.me/${schoolWa}`);
   }
   return `https://wa.me/${phone}?text=${encodeURIComponent(lines.join("\n"))}`;
