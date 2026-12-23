@@ -272,8 +272,14 @@ function RegistrationManagementContent() {
 
       const created = data as RegistrationSlip;
       setRecords((prev) => [created, ...prev]);
+
+      const waUrl = buildWhatsAppShareUrl(created);
+      const opened = window.open(waUrl, "_blank", "noopener,noreferrer");
+
       setSuccessMsg(
-        `Registration saved! Slip Number: ${created.slip_number} — WhatsApp button se msg bhejein.`
+        opened
+          ? `Registration saved! Slip Number: ${created.slip_number} — WhatsApp open ho gaya hai.`
+          : `Registration saved! Slip Number: ${created.slip_number} — Pop-up block ho to WhatsApp button dabayein.`
       );
 
       setStudentName("");
