@@ -36,6 +36,9 @@ const CLASS_OPTIONS = [
   "Grade 10",
 ];
 
+// Yahan apna school ka WhatsApp number likhein (e.g. "923001234567")
+const SCHOOL_WHATSAPP_NUMBER = "923473420584";
+
 function getBrowserSupabase() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -87,15 +90,19 @@ function normalizePkWhatsapp(raw: string): string {
 
 function buildWhatsAppShareUrl(slip: RegistrationSlip): string {
   const phone = normalizePkWhatsapp(slip.whatsapp_number);
-  const message = [
+  const schoolWa = normalizePkWhatsapp(SCHOOL_WHATSAPP_NUMBER);
+  const lines = [
     `Assalam-o-Alaikum ${slip.father_name},`,
     `THE CREATIVE SCHOOLING SYSTEM mein registration mukammal ho gayi hai.`,
     `Slip #: ${slip.slip_number}`,
     `Student: ${slip.student_name} (${slip.class_name})`,
     `Amount: ${fmtRs(toNum(slip.amount))}`,
     `Date: ${fmtDate(slip.registration_date)}`,
-  ].join("\n");
-  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+  ];
+  if (schoolWa.length >= 11 && !schoolWa.includes("X")) {
+    lines.push(`School WhatsApp: https://wa.me/${schoolWa}`);
+  }
+  return `https://wa.me/${phone}?text=${encodeURIComponent(lines.join("\n"))}`;
 }
 
 function RegistrationManagementContent() {
