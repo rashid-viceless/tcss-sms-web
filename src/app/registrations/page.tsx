@@ -78,6 +78,26 @@ function chunkArray<T>(arr: T[], size: number): T[][] {
   return pages;
 }
 
+function normalizePkWhatsapp(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.startsWith("92")) return digits;
+  if (digits.startsWith("0")) return `92${digits.slice(1)}`;
+  return digits;
+}
+
+function buildWhatsAppShareUrl(slip: RegistrationSlip): string {
+  const phone = normalizePkWhatsapp(slip.whatsapp_number);
+  const message = [
+    `Assalam-o-Alaikum ${slip.father_name},`,
+    `THE CREATIVE SCHOOLING SYSTEM mein registration mukammal ho gayi hai.`,
+    `Slip #: ${slip.slip_number}`,
+    `Student: ${slip.student_name} (${slip.class_name})`,
+    `Amount: ${fmtRs(toNum(slip.amount))}`,
+    `Date: ${fmtDate(slip.registration_date)}`,
+  ].join("\n");
+  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+}
+
 function RegistrationManagementContent() {
   const supabase = useMemo(() => getBrowserSupabase(), []);
 
@@ -252,7 +272,9 @@ function RegistrationManagementContent() {
 
       const created = data as RegistrationSlip;
       setRecords((prev) => [created, ...prev]);
-      setSuccessMsg(`Registration saved! Slip Number: ${created.slip_number}`);
+      setSuccessMsg(
+        `Registration saved! Slip Number: ${created.slip_number} — WhatsApp button se msg bhejein.`
+      );
 
       setStudentName("");
       setFatherName("");
@@ -810,7 +832,7 @@ function RegistrationManagementContent() {
                   Active Registration Slips ({filteredRecords.length})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  View slip, print 1/2/4 per page, or delete from Supabase.
+                  View slip, send via WhatsApp (free), print 1/2/4 per page, or delete.
                 </p>
               </div>
 
@@ -902,6 +924,14 @@ function RegistrationManagementContent() {
                             >
                               View
                             </button>
+                            <a
+                              href={buildWhatsAppShareUrl(row)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                            >
+                              WhatsApp
+                            </a>
                             <button
                               type="button"
                               onClick={() => triggerSlipPrint([row.id], slipsPerPage)}
@@ -956,6 +986,14 @@ function RegistrationManagementContent() {
               </div>
 
               <div className="flex items-center gap-2">
+                <a
+                  href={buildWhatsAppShareUrl(viewSlip)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                >
+                  WhatsApp
+                </a>
                 <button
                   type="button"
                   onClick={() => triggerSlipPrint([viewSlip.id], slipsPerPage)}
