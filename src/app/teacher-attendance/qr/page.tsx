@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,6 +19,7 @@ import {
   RefreshCw,
   AlertCircle,
 } from "lucide-react";
+import { speakApproval } from "@/lib/voiceFeedback";
 
 type TeacherAttendance = {
   success?: boolean;
@@ -74,8 +74,17 @@ export default function TeacherBarcodeAttendancePage() {
   useEffect(() => {
     mountedRef.current = true;
 
+    // Preload voices so first scan speaks smoothly
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+    }
+
     return () => {
       mountedRef.current = false;
+
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
 
       controlsRef.current?.stop();
       controlsRef.current = null;
@@ -147,6 +156,12 @@ export default function TeacherBarcodeAttendancePage() {
         if (mountedRef.current) {
           setAttendance(result);
           stopCamera();
+
+          // Speak approval message when card/attendance is approved
+          const spokenText = result.teacher_name
+            ? `${result.teacher_name}, card is approved`
+            : "Card is approved";
+          speakApproval(spokenText);
         }
       } catch (error) {
         if (mountedRef.current) {
@@ -245,6 +260,9 @@ export default function TeacherBarcodeAttendancePage() {
   };
 
   const resetScanner = () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
     stopCamera();
     processingRef.current = false;
     setAttendance(null);

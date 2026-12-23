@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -163,6 +162,19 @@ export default function TeacherLeaveWorkspace() {
 
   const currentYear = new Date().getFullYear();
 
+  const applyLeavePayload = useCallback((result: ApiResponse) => {
+    setRequests(result.requests ?? []);
+    setLeaveTypes(result.leaveTypes ?? []);
+    setCanManage(Boolean(result.canManage));
+    setCanViewAll(Boolean(result.canViewAll));
+    setStaffId(result.staffId ?? null);
+
+    if (result.leaveTypes?.length) {
+      const firstId = result.leaveTypes[0].id;
+      setLeaveTypeId((prev) => prev || firstId);
+    }
+  }, []);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -179,15 +191,7 @@ export default function TeacherLeaveWorkspace() {
         throw new Error(result.error || "Unable to load leave data.");
       }
 
-      setRequests(result.requests ?? []);
-      setLeaveTypes(result.leaveTypes ?? []);
-      setCanManage(Boolean(result.canManage));
-      setCanViewAll(Boolean(result.canViewAll));
-      setStaffId(result.staffId ?? null);
-
-      if (!leaveTypeId && result.leaveTypes?.length) {
-        setLeaveTypeId(result.leaveTypes[0].id);
-      }
+      applyLeavePayload(result);
     } catch (err) {
       setError(
         err instanceof Error
@@ -197,11 +201,51 @@ export default function TeacherLeaveWorkspace() {
     } finally {
       setLoading(false);
     }
-  }, [leaveTypeId]);
+  }, [applyLeavePayload]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    const controller = new AbortController();
+
+    async function fetchInitialData() {
+      setLoading(true);
+      setError("");
+
+      try {
+        const response = await fetch("/api/teacher-leave", {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        const result: ApiResponse = await response.json();
+
+        if (!response.ok) {
+          throw new Error(result.error || "Unable to load leave data.");
+        }
+
+        if (!controller.signal.aborted) {
+          applyLeavePayload(result);
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load Teacher Leave Management."
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void fetchInitialData();
+
+    return () => {
+      controller.abort();
+    };
+  }, [applyLeavePayload]);
 
   const selectedLeaveType = useMemo(
     () => leaveTypes.find((item) => item.id === leaveTypeId),
@@ -874,6 +918,7 @@ export default function TeacherLeaveWorkspace() {
               </select>
 
               <button
+                type="button"
                 onClick={() => void loadData()}
                 style={{
                   ...buttonStyle,
@@ -1023,6 +1068,7 @@ export default function TeacherLeaveWorkspace() {
                               }}
                             >
                               <button
+                                type="button"
                                 disabled={processingId === item.id}
                                 onClick={() =>
                                   void processRequest(item.id, "approved")
@@ -1039,6 +1085,7 @@ export default function TeacherLeaveWorkspace() {
                               </button>
 
                               <button
+                                type="button"
                                 disabled={processingId === item.id}
                                 onClick={() =>
                                   void processRequest(item.id, "rejected")

@@ -297,28 +297,45 @@ export default function StudentsList() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
+  const buildDirectoryParams = useCallback(
+    (targetPage: number) => {
+      const params = new URLSearchParams({
+        page: String(targetPage),
+        page_size: String(PAGE_SIZE),
+        sort_by: sortBy,
+        sort_direction: sortDirection,
+      });
+
+      if (academicSessionId) {
+        params.set("academic_session_id", academicSessionId);
+      }
+      if (search) params.set("search", search);
+      if (classId) params.set("class_id", classId);
+      if (sectionId) params.set("section_id", sectionId);
+      if (status) params.set("status", status);
+      if (newAdmissionsOnly) params.set("new_admissions", "true");
+
+      return params;
+    },
+    [
+      academicSessionId,
+      search,
+      classId,
+      sectionId,
+      status,
+      sortBy,
+      sortDirection,
+      newAdmissionsOnly,
+    ]
+  );
+
   const loadStudents = useCallback(
     async (targetPage = page) => {
       setLoading(true);
       setError("");
 
       try {
-        const params = new URLSearchParams({
-          page: String(targetPage),
-          page_size: String(PAGE_SIZE),
-          sort_by: sortBy,
-          sort_direction: sortDirection,
-        });
-
-        if (academicSessionId) {
-          params.set("academic_session_id", academicSessionId);
-        }
-        if (search) params.set("search", search);
-        if (classId) params.set("class_id", classId);
-        if (sectionId) params.set("section_id", sectionId);
-        if (status) params.set("status", status);
-        if (newAdmissionsOnly) params.set("new_admissions", "true");
-
+        const params = buildDirectoryParams(targetPage);
         const response = await fetch(`/api/students/list?${params.toString()}`, {
           method: "GET",
           cache: "no-store",
@@ -339,22 +356,51 @@ export default function StudentsList() {
         setLoading(false);
       }
     },
-    [
-      page,
-      academicSessionId,
-      search,
-      classId,
-      sectionId,
-      status,
-      sortBy,
-      sortDirection,
-      newAdmissionsOnly,
-    ]
+    [buildDirectoryParams, page]
   );
 
   useEffect(() => {
-    void loadStudents(page);
-  }, [loadStudents, page]);
+    const controller = new AbortController();
+    const params = buildDirectoryParams(page);
+
+    async function fetchStudents() {
+      setLoading(true);
+      setError("");
+
+      try {
+        const response = await fetch(`/api/students/list?${params.toString()}`, {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(result.error || "Unable to load students.");
+        }
+
+        if (!controller.signal.aborted) {
+          setData(result as DirectoryResponse);
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setError(
+          err instanceof Error ? err.message : "An unexpected error occurred."
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void fetchStudents();
+
+    return () => {
+      controller.abort();
+    };
+  }, [buildDirectoryParams, page]);
 
   function startPrintSession() {
     document.body.classList.add("printing-students");

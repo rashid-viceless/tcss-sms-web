@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -200,49 +199,73 @@ export default function ParentLeaveManagementPage() {
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const loadApplications = useCallback(async (showRefresh = false) => {
-    if (showRefresh) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
+  const fetchApplications = useCallback(async () => {
+    const response = await fetch("/api/admin/parent-leave", {
+      method: "GET",
+      cache: "no-store",
+      credentials: "same-origin",
+    });
 
-    setError("");
+    const result = await response.json().catch(() => ({}));
 
-    try {
-      const response = await fetch("/api/admin/parent-leave", {
-        method: "GET",
-        cache: "no-store",
-        credentials: "same-origin",
-      });
-
-      const result = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(
-          result.error || result.message || "Unable to load leave applications."
-        );
-      }
-
-      const rows = Array.isArray(result.applications)
-        ? result.applications
-        : [];
-
-      setApplications(rows);
-      setSummary(result.summary || EMPTY_SUMMARY);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Something went wrong."
+    if (!response.ok) {
+      throw new Error(
+        result.error || result.message || "Unable to load leave applications."
       );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
     }
+
+    return {
+      rows: Array.isArray(result.applications) ? result.applications : [],
+      summary: result.summary || EMPTY_SUMMARY,
+    };
   }, []);
 
+  const loadApplications = useCallback(
+    async (showRefresh = false) => {
+      if (showRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+
+      setError("");
+
+      try {
+        const { rows, summary: nextSummary } = await fetchApplications();
+        setApplications(rows);
+        setSummary(nextSummary);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Something went wrong.");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [fetchApplications]
+  );
+
   useEffect(() => {
-    void loadApplications();
-  }, [loadApplications]);
+    let active = true;
+
+    fetchApplications()
+      .then(({ rows, summary: nextSummary }) => {
+        if (!active) return;
+        setApplications(rows);
+        setSummary(nextSummary);
+        setError("");
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : "Something went wrong.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [fetchApplications]);
 
   const filteredApplications = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -394,7 +417,7 @@ export default function ParentLeaveManagementPage() {
   };
 
   const pendingCount = applications.filter(
-    (item) => item.leave_status === "pending"
+    (item) => (item.leave_status || "").toLowerCase() === "pending"
   ).length;
 
   return (

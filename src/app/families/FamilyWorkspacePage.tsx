@@ -153,14 +153,21 @@ function LinkedChildrenPanel({
         </div>
       </div>
 
-      {(!state || (state.loading && !state.students)) ? (
-        <div className="mt-4 animate-pulse space-y-3" role="status" aria-label="Loading linked students">
+      {!state || (state.loading && !state.students) ? (
+        <div
+          className="mt-4 animate-pulse space-y-3"
+          role="status"
+          aria-label="Loading linked students"
+        >
           {[0, 1].map((row) => (
             <div key={row} className="h-12 rounded-lg bg-slate-100" />
           ))}
         </div>
       ) : state?.error ? (
-        <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+        <p
+          role="alert"
+          className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+        >
           {state.error}
         </p>
       ) : !state?.students?.length ? (
@@ -172,16 +179,21 @@ function LinkedChildrenPanel({
           <table className="w-full min-w-[720px] text-left">
             <thead className="bg-slate-50">
               <tr>
-                {["Student Photo", "Student Name", "Student ID / Admission Number", "Class", "Section", "Student Status"].map(
-                  (heading) => (
-                    <th
-                      key={heading}
-                      className="px-4 py-3 text-xs font-bold uppercase tracking-wide text-slate-500"
-                    >
-                      {heading}
-                    </th>
-                  )
-                )}
+                {[
+                  "Student Photo",
+                  "Student Name",
+                  "Student ID / Admission Number",
+                  "Class",
+                  "Section",
+                  "Student Status",
+                ].map((heading) => (
+                  <th
+                    key={heading}
+                    className="px-4 py-3 text-xs font-bold uppercase tracking-wide text-slate-500"
+                  >
+                    {heading}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -325,6 +337,34 @@ const csvSafe = (value: unknown) => {
   return `"${cleanValue}"`;
 };
 
+function formatPakistanWhatsApp(rawPhone: string | null | undefined): string {
+  let digits = String(rawPhone ?? "").replace(/\D/g, "");
+  if (digits.startsWith("0092")) digits = digits.slice(2);
+  if (digits.startsWith("0")) digits = "92" + digits.slice(1);
+  else if (digits.length === 10 && digits.startsWith("3")) digits = "92" + digits;
+  return digits;
+}
+
+function buildFamilyWhatsAppUrl(family: Family): string | null {
+  const raw =
+    family.father_whatsapp ||
+    family.father_mobile ||
+    family.mother_whatsapp ||
+    family.mother_mobile;
+  const phone = formatPakistanWhatsApp(raw);
+  if (!/^923\d{9}$/.test(phone)) return null;
+
+  const text =
+    `Assalam-o-Alaikum!\n\n` +
+    `The Creative Schooling System (TCSS)\n` +
+    `Family ID: ${family.family_id}\n` +
+    `Father: ${displayValue(family.father_name)}\n` +
+    `Mother: ${displayValue(family.mother_name)}\n` +
+    `Status: ${family.is_active ? "Active" : "Inactive"}`;
+
+  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+}
+
 export default function FamiliesWorkspace() {
   const [showRegistration, setShowRegistration] = useState(false);
   const [selectedFamily, setSelectedFamily] = useState<Family | null>(null);
@@ -353,6 +393,7 @@ export default function FamiliesWorkspace() {
   const [refreshing, setRefreshing] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
+  const [accessDenied, setAccessDenied] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const printTarget = useSyncExternalStore(
@@ -369,6 +410,7 @@ export default function FamiliesWorkspace() {
     }
 
     setError("");
+    setAccessDenied("");
 
     try {
       const response = await fetch("/api/families", {
@@ -376,9 +418,15 @@ export default function FamiliesWorkspace() {
         cache: "no-store",
       });
 
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          setAccessDenied(result.error || "Only Super Admin can manage families.");
+          setFamilies([]);
+          setTotalFamilies(0);
+          return;
+        }
         throw new Error(result.error || "Could not load family records.");
       }
 
@@ -501,15 +549,26 @@ export default function FamiliesWorkspace() {
           cache: "no-store",
         });
 
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
 
         if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            if (isMounted) {
+              setAccessDenied(
+                result.error || "Only Super Admin can manage families."
+              );
+              setFamilies([]);
+              setTotalFamilies(0);
+            }
+            return;
+          }
           throw new Error(result.error || "Could not load family records.");
         }
 
         const familyList = Array.isArray(result.families) ? result.families : [];
 
         if (isMounted) {
+          setAccessDenied("");
           setFamilies(familyList);
           setTotalFamilies(Number(result.count ?? familyList.length));
         }
@@ -581,15 +640,14 @@ export default function FamiliesWorkspace() {
           setDraft(emptyDraft());
           setEditPhotoFile(null);
           setEditPhotoPreview("");
-        }
-        else if (statusTarget) setStatusTarget(null);
+        } else if (statusTarget) setStatusTarget(null);
         else setSelectedFamily(null);
       }
 
       if (event.key === "Tab") {
         const dialog = document.querySelectorAll(".family-action-dialog");
-        const activeDialog = dialog[dialog.length - 1];
-        const focusable = activeDialog?.querySelectorAll<HTMLElement>(focusableSelector);
+        const activeDialogEl = dialog[dialog.length - 1];
+        const focusable = activeDialogEl?.querySelectorAll<HTMLElement>(focusableSelector);
         if (!focusable?.length) {
           event.preventDefault();
           return;
@@ -791,7 +849,9 @@ export default function FamiliesWorkspace() {
       }
 
       setFamilies((previous) =>
-        previous.map((family) => family.id === updatedFamily.id ? updatedFamily : family)
+        previous.map((family) =>
+          family.id === updatedFamily.id ? updatedFamily : family
+        )
       );
       if (selectedFamily?.id === updatedFamily.id) {
         setSelectedFamily(updatedFamily);
@@ -841,13 +901,17 @@ export default function FamiliesWorkspace() {
         active_linked_students: statusTarget.active_linked_students ?? 0,
       };
       setFamilies((previous) =>
-        previous.map((family) => family.id === updatedFamily.id ? updatedFamily : family)
+        previous.map((family) =>
+          family.id === updatedFamily.id ? updatedFamily : family
+        )
       );
       if (selectedFamily?.id === updatedFamily.id) {
         setSelectedFamily(updatedFamily);
       }
       setNotice(
-        `${updatedFamily.family_id} is now ${updatedFamily.is_active ? "active" : "inactive"}.`
+        `${updatedFamily.family_id} is now ${
+          updatedFamily.is_active ? "active" : "inactive"
+        }.`
       );
       setStatusTarget(null);
     } catch (statusError) {
@@ -919,13 +983,17 @@ export default function FamiliesWorkspace() {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setNotice(`Exported ${rows.length} family record${rows.length === 1 ? "" : "s"} to CSV.`);
+    setNotice(
+      `Exported ${rows.length} family record${rows.length === 1 ? "" : "s"} to CSV.`
+    );
   };
 
   const printSelectedFamily = async (family: Family) => {
     const linkedChildren = await loadLinkedChildren(family.id);
     if (!linkedChildren) {
-      setError("Could not load linked students. The print preview was not opened.");
+      setError(
+        "Could not load linked students. The print preview was not opened."
+      );
       return;
     }
 
@@ -965,6 +1033,10 @@ export default function FamiliesWorkspace() {
     window.addEventListener("afterprint", cleanup, { once: true });
   };
 
+  const selectedProfileWhatsAppUrl = selectedFamily
+    ? buildFamilyWhatsAppUrl(selectedFamily)
+    : null;
+
   return (
     <div className="min-h-screen bg-[#F4F6FA] p-4 sm:p-7">
       <div className="mx-auto max-w-7xl space-y-6">
@@ -975,7 +1047,7 @@ export default function FamiliesWorkspace() {
             </p>
 
             <h1 className="mt-2 text-2xl font-extrabold text-[#061D42]">
-              Parent & Family Management
+              Parent &amp; Family Management
             </h1>
 
             <p className="mt-1 text-sm text-slate-500">
@@ -997,11 +1069,33 @@ export default function FamiliesWorkspace() {
         </div>
 
         {notice && (
-          <div role="status" aria-live="polite" className="flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700"
+          >
             <span>{notice}</span>
-            <button type="button" onClick={() => setNotice("")} aria-label="Dismiss notification" className="font-bold">
+            <button
+              type="button"
+              onClick={() => setNotice("")}
+              aria-label="Dismiss notification"
+              className="font-bold"
+            >
               ×
             </button>
+          </div>
+        )}
+
+        {accessDenied && (
+          <div
+            role="alert"
+            className="flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          >
+            <AlertCircle size={19} className="shrink-0 text-amber-700" />
+            <div>
+              <p className="font-bold">Access Restricted</p>
+              <p>{accessDenied}</p>
+            </div>
           </div>
         )}
 
@@ -1054,7 +1148,9 @@ export default function FamiliesWorkspace() {
 
           <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold text-slate-500">Recently Registered</p>
+              <p className="text-xs font-semibold text-slate-500">
+                Recently Registered
+              </p>
               <div className="rounded-lg bg-orange-50 p-3 text-orange-600">
                 <CalendarDays size={22} />
               </div>
@@ -1062,7 +1158,9 @@ export default function FamiliesWorkspace() {
             <h2 className="mt-4 text-3xl font-extrabold text-[#061D42]">
               {loading ? "..." : recentlyRegisteredFamilies}
             </h2>
-            <p className="mt-1 text-xs text-slate-400">Registered in the last 30 days</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Registered in the last 30 days
+            </p>
           </div>
         </div>
 
@@ -1082,7 +1180,10 @@ export default function FamiliesWorkspace() {
                 disabled={refreshing || loading}
                 className="flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-[#061D42] transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
+                <RefreshCw
+                  size={14}
+                  className={refreshing ? "animate-spin" : ""}
+                />
                 {refreshing ? "Refreshing..." : "Refresh"}
               </button>
 
@@ -1168,7 +1269,9 @@ export default function FamiliesWorkspace() {
               Showing {filteredFamilies.length} of {totalFamilies} families
             </p>
             <p className="text-xs text-slate-400">
-              {search || statusFilter !== "all" ? "Filtered results" : "All registered records"}
+              {search || statusFilter !== "all"
+                ? "Filtered results"
+                : "All registered records"}
             </p>
           </div>
 
@@ -1176,25 +1279,51 @@ export default function FamiliesWorkspace() {
             <table className="w-full min-w-[1240px] text-left">
               <thead className="bg-[#F8FAFC]">
                 <tr className="border-b border-slate-100">
-                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">Family</th>
-                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">Family ID</th>
-                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">Father</th>
-                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">Mother</th>
-                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">Total Children</th>
-                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">Active Linked Students</th>
-                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">Admission Date</th>
-                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">Status</th>
-                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">Action</th>
+                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Family
+                  </th>
+                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Family ID
+                  </th>
+                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Father
+                  </th>
+                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Mother
+                  </th>
+                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Total Children
+                  </th>
+                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Active Linked Students
+                  </th>
+                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Admission Date
+                  </th>
+                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Status
+                  </th>
+                  <th className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Action
+                  </th>
                 </tr>
               </thead>
 
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={9} className="px-5 py-7" role="status" aria-label="Loading family records">
+                    <td
+                      colSpan={9}
+                      className="px-5 py-7"
+                      role="status"
+                      aria-label="Loading family records"
+                    >
                       <div className="animate-pulse space-y-4">
                         {[0, 1, 2].map((row) => (
-                          <div key={row} className="grid grid-cols-9 items-center gap-5">
+                          <div
+                            key={row}
+                            className="grid grid-cols-9 items-center gap-5"
+                          >
                             <div className="h-10 w-32 rounded-lg bg-slate-100" />
                             <div className="h-6 w-20 rounded-md bg-slate-100" />
                             <div className="h-8 w-28 rounded-md bg-slate-100" />
@@ -1213,149 +1342,174 @@ export default function FamiliesWorkspace() {
                   <tr>
                     <td colSpan={9} className="px-5 py-16 text-center">
                       <Users size={38} className="mx-auto text-slate-300" />
-                      <h3 className="mt-4 font-bold text-[#061D42]">No Families Found</h3>
+                      <h3 className="mt-4 font-bold text-[#061D42]">
+                        {accessDenied ? "Access Restricted" : "No Families Found"}
+                      </h3>
                       <p className="mt-2 text-sm text-slate-400">
-                        {search || statusFilter !== "all"
+                        {accessDenied
+                          ? accessDenied
+                          : search || statusFilter !== "all"
                           ? "Try changing your search or filter."
                           : "No family records have been registered yet."}
                       </p>
                     </td>
                   </tr>
                 ) : (
-                  filteredFamilies.map((family) => (
-                    <tr key={family.id} className="transition hover:bg-slate-50">
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="relative">
-                            {family.photo_url ? (
-                              <Image
-                                src={family.photo_url}
-                                alt="Family record"
-                                width={44}
-                                height={44}
-                                unoptimized
-                                className="h-11 w-11 rounded-full border border-slate-200 object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-50 text-[#17447A]">
-                                <Users size={20} />
-                              </div>
-                            )}
+                  filteredFamilies.map((family) => {
+                    const waUrl = buildFamilyWhatsAppUrl(family);
+                    return (
+                      <tr key={family.id} className="transition hover:bg-slate-50">
+                        <td className="px-5 py-4">
+                          <div className="flex items-center gap-3">
+                            <div className="relative">
+                              {family.photo_url ? (
+                                <Image
+                                  src={family.photo_url}
+                                  alt="Family record"
+                                  width={44}
+                                  height={44}
+                                  unoptimized
+                                  className="h-11 w-11 rounded-full border border-slate-200 object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-50 text-[#17447A]">
+                                  <Users size={20} />
+                                </div>
+                              )}
+                            </div>
 
+                            <div>
+                              <p className="text-sm font-bold text-[#061D42]">
+                                Family Record
+                              </p>
+                              <p className="text-xs text-slate-400">
+                                Registered family
+                              </p>
+                            </div>
                           </div>
+                        </td>
 
-                          <div>
-                            <p className="text-sm font-bold text-[#061D42]">Family Record</p>
-                            <p className="text-xs text-slate-400">Registered family</p>
-                          </div>
-                        </div>
-                      </td>
+                        <td className="px-5 py-4">
+                          <span className="rounded-md bg-blue-50 px-3 py-1.5 text-xs font-extrabold text-[#17447A]">
+                            {family.family_id}
+                          </span>
+                        </td>
 
-                      <td className="px-5 py-4">
-                        <span className="rounded-md bg-blue-50 px-3 py-1.5 text-xs font-extrabold text-[#17447A]">
-                          {family.family_id}
-                        </span>
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <p className="text-sm font-semibold text-slate-700">
-                          {displayValue(family.father_name)}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-400">
-                          {displayValue(family.father_mobile)}
-                        </p>
-                        {family.father_email && (
-                          <p className="mt-1 max-w-48 truncate text-xs text-slate-400">
-                            {family.father_email}
+                        <td className="px-5 py-4">
+                          <p className="text-sm font-semibold text-slate-700">
+                            {displayValue(family.father_name)}
                           </p>
-                        )}
-                      </td>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {displayValue(family.father_mobile)}
+                          </p>
+                          {family.father_email && (
+                            <p className="mt-1 max-w-48 truncate text-xs text-slate-400">
+                              {family.father_email}
+                            </p>
+                          )}
+                        </td>
 
-                      <td className="px-5 py-4">
-                        <p className="text-sm font-semibold text-slate-700">
-                          {displayValue(family.mother_name)}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-400">
-                          {displayValue(family.mother_mobile)}
-                        </p>
-                      </td>
+                        <td className="px-5 py-4">
+                          <p className="text-sm font-semibold text-slate-700">
+                            {displayValue(family.mother_name)}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {displayValue(family.mother_mobile)}
+                          </p>
+                        </td>
 
-                      <td className="px-5 py-4">
-                        <span className="inline-flex min-w-10 justify-center rounded-full bg-blue-50 px-3 py-1 text-sm font-bold text-[#17447A]">
-                          {family.total_children ?? 0}
-                        </span>
-                      </td>
+                        <td className="px-5 py-4">
+                          <span className="inline-flex min-w-10 justify-center rounded-full bg-blue-50 px-3 py-1 text-sm font-bold text-[#17447A]">
+                            {family.total_children ?? 0}
+                          </span>
+                        </td>
 
-                      <td className="px-5 py-4">
-                        <span className="inline-flex min-w-10 justify-center rounded-full bg-emerald-50 px-3 py-1 text-sm font-bold text-emerald-700">
-                          {family.active_linked_students ?? 0}
-                        </span>
-                      </td>
+                        <td className="px-5 py-4">
+                          <span className="inline-flex min-w-10 justify-center rounded-full bg-emerald-50 px-3 py-1 text-sm font-bold text-emerald-700">
+                            {family.active_linked_students ?? 0}
+                          </span>
+                        </td>
 
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-2 text-sm text-slate-600">
-                          <CalendarDays size={15} className="text-slate-400" />
-                          {formatDate(family.admission_date)}
-                        </div>
-                      </td>
+                        <td className="px-5 py-4">
+                          <div className="flex items-center gap-2 text-sm text-slate-600">
+                            <CalendarDays size={15} className="text-slate-400" />
+                            {formatDate(family.admission_date)}
+                          </div>
+                        </td>
 
-                      <td className="px-5 py-4">
-                        <span
-                          className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${
-                            family.is_active
-                              ? "bg-emerald-50 text-emerald-700"
-                              : "bg-red-50 text-red-700"
-                          }`}
-                        >
-                          {family.is_active ? "Active" : "Inactive"}
-                        </span>
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openProfile(family)}
-                            className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <Eye size={14} />
-                            View
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openEdit(family)}
-                            className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <PencilLine size={14} />
-                            Edit
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openStatusDialog(family)}
-                            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${
+                        <td className="px-5 py-4">
+                          <span
+                            className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${
                               family.is_active
-                                ? "border border-amber-200 bg-amber-50 text-amber-800"
-                                : "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-red-50 text-red-700"
                             }`}
                           >
-                            {family.is_active ? <Ban size={14} /> : <CheckCircle2 size={14} />}
-                            {family.is_active ? "Deactivate" : "Activate"}
-                          </button>
+                            {family.is_active ? "Active" : "Inactive"}
+                          </span>
+                        </td>
 
-                          <button
-                            type="button"
-                            onClick={() => printSelectedFamily(family)}
-                            className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-[#061D42] hover:bg-slate-50"
-                          >
-                            <Printer size={14} />
-                            Print
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                        <td className="px-5 py-4">
+                          <div className="flex flex-wrap gap-2">
+                            {waUrl && (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                              >
+                                WhatsApp
+                              </a>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => openProfile(family)}
+                              className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Eye size={14} />
+                              View
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => openEdit(family)}
+                              className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <PencilLine size={14} />
+                              Edit
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => openStatusDialog(family)}
+                              className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${
+                                family.is_active
+                                  ? "border border-amber-200 bg-amber-50 text-amber-800"
+                                  : "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                              }`}
+                            >
+                              {family.is_active ? (
+                                <Ban size={14} />
+                              ) : (
+                                <CheckCircle2 size={14} />
+                              )}
+                              {family.is_active ? "Deactivate" : "Activate"}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => printSelectedFamily(family)}
+                              className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-[#061D42] hover:bg-slate-50"
+                            >
+                              <Printer size={14} />
+                              Print
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1363,9 +1517,12 @@ export default function FamiliesWorkspace() {
 
           <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-5 py-4">
             <p className="text-xs text-slate-500">
-              Total Records: <span className="font-bold text-[#061D42]">{totalFamilies}</span>
+              Total Records:{" "}
+              <span className="font-bold text-[#061D42]">{totalFamilies}</span>
             </p>
-            <p className="text-xs font-semibold text-[#17447A]">TCSS Family Management</p>
+            <p className="text-xs font-semibold text-[#17447A]">
+              TCSS Family Management
+            </p>
           </div>
         </div>
       </div>
@@ -1391,7 +1548,10 @@ export default function FamiliesWorkspace() {
                 <p className="text-xs font-semibold uppercase tracking-[0.2em] text-orange-500">
                   Family Profile
                 </p>
-                <h3 id="family-profile-title" className="mt-2 text-2xl font-extrabold text-[#061D42]">
+                <h3
+                  id="family-profile-title"
+                  className="mt-2 text-2xl font-extrabold text-[#061D42]"
+                >
                   {selectedFamily.family_id}
                 </h3>
               </div>
@@ -1423,7 +1583,6 @@ export default function FamiliesWorkspace() {
                       {selectedFamily.family_id.slice(0, 2).toUpperCase()}
                     </div>
                   )}
-
                 </div>
               </div>
 
@@ -1434,7 +1593,13 @@ export default function FamiliesWorkspace() {
                       <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
                         Status
                       </p>
-                      <p className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-bold ${selectedFamily.is_active ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"}`}>
+                      <p
+                        className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-bold ${
+                          selectedFamily.is_active
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-red-100 text-red-700"
+                        }`}
+                      >
                         {selectedFamily.is_active ? "Active" : "Inactive"}
                       </p>
                     </div>
@@ -1456,13 +1621,62 @@ export default function FamiliesWorkspace() {
                       Father Details
                     </h4>
                     <dl className="mt-3 space-y-3 text-sm text-slate-600">
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Name</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.father_name)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">CNIC</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.father_cnic)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Mobile</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.father_mobile)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">WhatsApp</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.father_whatsapp)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Email</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.father_email)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Occupation</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.father_occupation)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Address</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.father_address)}</dd></div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          Name
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.father_name)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          CNIC
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.father_cnic)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          Mobile
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.father_mobile)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          WhatsApp
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.father_whatsapp)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          Email
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.father_email)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          Occupation
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.father_occupation)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          Address
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.father_address)}
+                        </dd>
+                      </div>
                     </dl>
                   </div>
 
@@ -1471,12 +1685,54 @@ export default function FamiliesWorkspace() {
                       Mother Details
                     </h4>
                     <dl className="mt-3 space-y-3 text-sm text-slate-600">
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Name</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.mother_name)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">CNIC</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.mother_cnic)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Mobile</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.mother_mobile)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">WhatsApp</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.mother_whatsapp)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Occupation</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.mother_occupation)}</dd></div>
-                      <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Address</dt><dd className="mt-1 font-medium text-slate-800">{displayValue(selectedFamily.mother_address)}</dd></div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          Name
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.mother_name)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          CNIC
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.mother_cnic)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          Mobile
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.mother_mobile)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          WhatsApp
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.mother_whatsapp)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          Occupation
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.mother_occupation)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          Address
+                        </dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {displayValue(selectedFamily.mother_address)}
+                        </dd>
+                      </div>
                     </dl>
                   </div>
                 </div>
@@ -1497,6 +1753,16 @@ export default function FamiliesWorkspace() {
               </div>
 
               <div className="flex flex-wrap gap-2">
+                {selectedProfileWhatsAppUrl && (
+                  <a
+                    href={selectedProfileWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    WhatsApp
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={() => openEdit(selectedFamily)}
@@ -1540,7 +1806,10 @@ export default function FamiliesWorkspace() {
                 <p className="text-xs font-semibold uppercase tracking-[0.2em] text-orange-500">
                   Edit Record
                 </p>
-                <h3 id="family-edit-title" className="mt-2 text-2xl font-extrabold text-[#061D42]">
+                <h3
+                  id="family-edit-title"
+                  className="mt-2 text-2xl font-extrabold text-[#061D42]"
+                >
                   {editingFamily.family_id}
                 </h3>
               </div>
@@ -1558,10 +1827,14 @@ export default function FamiliesWorkspace() {
 
             <form onSubmit={saveEdit} className="space-y-6 p-5 sm:p-6">
               <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-800">
-                Changes are saved to this family record. Family ID remains system-generated and cannot be changed.
+                Changes are saved to this family record. Family ID remains
+                system-generated and cannot be changed.
               </div>
               {error && (
-                <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                <p
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+                >
                   {error}
                 </p>
               )}
@@ -1612,7 +1885,8 @@ export default function FamiliesWorkspace() {
                     </button>
                   ) : null}
                   <span className="block text-xs font-normal text-slate-400">
-                    Changes are saved with Save Changes. Existing photo files are retained.
+                    Changes are saved with Save Changes. Existing photo files are
+                    retained.
                   </span>
                 </div>
               </section>
@@ -1625,7 +1899,9 @@ export default function FamiliesWorkspace() {
                     max={new Date().toISOString().slice(0, 10)}
                     disabled={savingEdit}
                     value={draft.admission_date}
-                    onChange={(event) => updateDraftField("admission_date", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("admission_date", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1634,7 +1910,9 @@ export default function FamiliesWorkspace() {
                   <span>Father Name</span>
                   <input
                     value={draft.father_name}
-                    onChange={(event) => updateDraftField("father_name", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("father_name", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1643,7 +1921,9 @@ export default function FamiliesWorkspace() {
                   <span>Father CNIC</span>
                   <input
                     value={draft.father_cnic}
-                    onChange={(event) => updateDraftField("father_cnic", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("father_cnic", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1652,7 +1932,9 @@ export default function FamiliesWorkspace() {
                   <span>Father Mobile</span>
                   <input
                     value={draft.father_mobile}
-                    onChange={(event) => updateDraftField("father_mobile", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("father_mobile", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1661,7 +1943,9 @@ export default function FamiliesWorkspace() {
                   <span>Father WhatsApp</span>
                   <input
                     value={draft.father_whatsapp}
-                    onChange={(event) => updateDraftField("father_whatsapp", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("father_whatsapp", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1671,7 +1955,9 @@ export default function FamiliesWorkspace() {
                   <input
                     type="email"
                     value={draft.father_email}
-                    onChange={(event) => updateDraftField("father_email", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("father_email", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1680,7 +1966,9 @@ export default function FamiliesWorkspace() {
                   <span>Father Address</span>
                   <textarea
                     value={draft.father_address}
-                    onChange={(event) => updateDraftField("father_address", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("father_address", event.target.value)
+                    }
                     className="min-h-24 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1689,7 +1977,9 @@ export default function FamiliesWorkspace() {
                   <span>Father Occupation</span>
                   <input
                     value={draft.father_occupation}
-                    onChange={(event) => updateDraftField("father_occupation", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("father_occupation", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1698,7 +1988,9 @@ export default function FamiliesWorkspace() {
                   <span>Mother Name</span>
                   <input
                     value={draft.mother_name}
-                    onChange={(event) => updateDraftField("mother_name", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("mother_name", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1707,7 +1999,9 @@ export default function FamiliesWorkspace() {
                   <span>Mother CNIC</span>
                   <input
                     value={draft.mother_cnic}
-                    onChange={(event) => updateDraftField("mother_cnic", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("mother_cnic", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1716,7 +2010,9 @@ export default function FamiliesWorkspace() {
                   <span>Mother Mobile</span>
                   <input
                     value={draft.mother_mobile}
-                    onChange={(event) => updateDraftField("mother_mobile", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("mother_mobile", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1725,7 +2021,9 @@ export default function FamiliesWorkspace() {
                   <span>Mother WhatsApp</span>
                   <input
                     value={draft.mother_whatsapp}
-                    onChange={(event) => updateDraftField("mother_whatsapp", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("mother_whatsapp", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1734,7 +2032,9 @@ export default function FamiliesWorkspace() {
                   <span>Mother Occupation</span>
                   <input
                     value={draft.mother_occupation}
-                    onChange={(event) => updateDraftField("mother_occupation", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("mother_occupation", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1743,7 +2043,9 @@ export default function FamiliesWorkspace() {
                   <span>Mother Address</span>
                   <textarea
                     value={draft.mother_address}
-                    onChange={(event) => updateDraftField("mother_address", event.target.value)}
+                    onChange={(event) =>
+                      updateDraftField("mother_address", event.target.value)
+                    }
                     className="min-h-24 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#17447A] focus:ring-4 focus:ring-blue-50"
                   />
                 </label>
@@ -1786,7 +2088,10 @@ export default function FamiliesWorkspace() {
                 <AlertCircle size={20} />
               </div>
               <div className="flex-1">
-                <h3 id="family-status-title" className="text-xl font-extrabold text-[#061D42]">
+                <h3
+                  id="family-status-title"
+                  className="text-xl font-extrabold text-[#061D42]"
+                >
                   {statusTarget.is_active ? "Deactivate family" : "Activate family"}
                 </h3>
                 <p className="mt-2 text-sm text-slate-600">
@@ -1800,7 +2105,8 @@ export default function FamiliesWorkspace() {
             <div className="mt-5 rounded-xl border border-slate-100 bg-slate-50 p-4 text-sm">
               <p className="font-bold text-[#061D42]">{statusTarget.family_id}</p>
               <p className="mt-1 text-slate-600">
-                {displayValue(statusTarget.father_name)} · {displayValue(statusTarget.mother_name)}
+                {displayValue(statusTarget.father_name)} ·{" "}
+                {displayValue(statusTarget.mother_name)}
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 Admission date: {formatDate(statusTarget.admission_date)}
@@ -1808,10 +2114,14 @@ export default function FamiliesWorkspace() {
             </div>
 
             <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              The account status will be updated in the family directory after confirmation.
+              The account status will be updated in the family directory after
+              confirmation.
             </div>
             {error && (
-              <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              <p
+                role="alert"
+                className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+              >
                 {error}
               </p>
             )}
@@ -1830,206 +2140,290 @@ export default function FamiliesWorkspace() {
                 onClick={confirmStatusChange}
                 disabled={savingStatus}
                 className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:cursor-wait disabled:opacity-70 ${
-                  statusTarget.is_active ? "bg-amber-600 hover:bg-amber-500" : "bg-emerald-600 hover:bg-emerald-500"
+                  statusTarget.is_active
+                    ? "bg-amber-600 hover:bg-amber-500"
+                    : "bg-emerald-600 hover:bg-emerald-500"
                 }`}
               >
-                {savingStatus && <LoaderCircle size={16} className="animate-spin" />}
+                {savingStatus && (
+                  <LoaderCircle size={16} className="animate-spin" />
+                )}
                 {savingStatus
                   ? "Updating..."
                   : statusTarget.is_active
-                    ? "Confirm Deactivate"
-                    : "Confirm Activate"}
+                  ? "Confirm Deactivate"
+                  : "Confirm Activate"}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {printTarget && printFamily && createPortal((
-        <article id="family-print-profile" aria-hidden="true">
-          <header className="print-family-header">
-            <Image
-              src="/logo.png"
-              alt=""
-              width={58}
-              height={58}
-              unoptimized
-              className="print-family-logo"
-            />
-            <div>
-              <p className="print-family-kicker">Official family record</p>
-              <h1>The Creative Schooling System™</h1>
-              <p>Parent & Family Management</p>
-            </div>
-            <div className="print-family-date">
-              <span>Print date</span>
-              <strong>{formatPrintDate(new Date().toISOString())}</strong>
-            </div>
-          </header>
-
-          <section className="print-family-card">
-            {printFamily.photo_url ? (
+      {printTarget &&
+        printFamily &&
+        createPortal(
+          <article id="family-print-profile" aria-hidden="true">
+            <header className="print-family-header">
               <Image
-                src={printFamily.photo_url}
-                alt={`${printFamily.family_id} family`}
-                width={94}
-                height={94}
+                src="/logo.png"
+                alt=""
+                width={58}
+                height={58}
                 unoptimized
-                className="print-family-photo"
+                className="print-family-logo"
               />
-            ) : (
-              <div className="print-family-photo print-family-initials">
-                {printFamily.family_id.slice(0, 2).toUpperCase()}
+              <div>
+                <p className="print-family-kicker">Official family record</p>
+                <h1>The Creative Schooling System™</h1>
+                <p>Parent &amp; Family Management</p>
               </div>
-            )}
+              <div className="print-family-date">
+                <span>Print date</span>
+                <strong>{formatPrintDate(new Date().toISOString())}</strong>
+              </div>
+            </header>
 
-            <div className="print-family-intro">
-              <h2>{printFamily.family_id}</h2>
-              <p>{printFamily.is_active ? "Active family record" : "Inactive family record"}</p>
-              <p>Admission date: <strong>{formatDate(printFamily.admission_date)}</strong></p>
-              <p>Total children: <strong>{printFamily.total_children ?? printChildren.length}</strong></p>
-            </div>
-            <div className="print-family-status">
-              <span>{printFamily.is_active ? "Active" : "Inactive"}</span>
-              <small>{formatDate(printFamily.updated_at)}</small>
-            </div>
-          </section>
+            <section className="print-family-card">
+              {printFamily.photo_url ? (
+                <Image
+                  src={printFamily.photo_url}
+                  alt={`${printFamily.family_id} family`}
+                  width={94}
+                  height={94}
+                  unoptimized
+                  className="print-family-photo"
+                />
+              ) : (
+                <div className="print-family-photo print-family-initials">
+                  {printFamily.family_id.slice(0, 2).toUpperCase()}
+                </div>
+              )}
 
-          <div className="print-family-grid">
-            <section className="print-section">
-              <h3>Father Details</h3>
-              <dl>
-                <div className="print-field"><dt>Name</dt><dd>{displayValue(printFamily.father_name)}</dd></div>
-                <div className="print-field"><dt>CNIC</dt><dd>{displayValue(printFamily.father_cnic)}</dd></div>
-                <div className="print-field"><dt>Mobile</dt><dd>{displayValue(printFamily.father_mobile)}</dd></div>
-                <div className="print-field"><dt>WhatsApp</dt><dd>{displayValue(printFamily.father_whatsapp)}</dd></div>
-                <div className="print-field"><dt>Email</dt><dd>{displayValue(printFamily.father_email)}</dd></div>
-                <div className="print-field"><dt>Occupation</dt><dd>{displayValue(printFamily.father_occupation)}</dd></div>
-                <div className="print-field"><dt>Address</dt><dd>{displayValue(printFamily.father_address)}</dd></div>
-              </dl>
+              <div className="print-family-intro">
+                <h2>{printFamily.family_id}</h2>
+                <p>
+                  {printFamily.is_active
+                    ? "Active family record"
+                    : "Inactive family record"}
+                </p>
+                <p>
+                  Admission date:{" "}
+                  <strong>{formatDate(printFamily.admission_date)}</strong>
+                </p>
+                <p>
+                  Total children:{" "}
+                  <strong>
+                    {printFamily.total_children ?? printChildren.length}
+                  </strong>
+                </p>
+              </div>
+              <div className="print-family-status">
+                <span>{printFamily.is_active ? "Active" : "Inactive"}</span>
+                <small>{formatDate(printFamily.updated_at)}</small>
+              </div>
             </section>
 
-            <section className="print-section">
-              <h3>Mother Details</h3>
-              <dl>
-                <div className="print-field"><dt>Name</dt><dd>{displayValue(printFamily.mother_name)}</dd></div>
-                <div className="print-field"><dt>CNIC</dt><dd>{displayValue(printFamily.mother_cnic)}</dd></div>
-                <div className="print-field"><dt>Mobile</dt><dd>{displayValue(printFamily.mother_mobile)}</dd></div>
-                <div className="print-field"><dt>WhatsApp</dt><dd>{displayValue(printFamily.mother_whatsapp)}</dd></div>
-                <div className="print-field"><dt>Occupation</dt><dd>{displayValue(printFamily.mother_occupation)}</dd></div>
-                <div className="print-field"><dt>Address</dt><dd>{displayValue(printFamily.mother_address)}</dd></div>
-              </dl>
-            </section>
-          </div>
+            <div className="print-family-grid">
+              <section className="print-section">
+                <h3>Father Details</h3>
+                <dl>
+                  <div className="print-field">
+                    <dt>Name</dt>
+                    <dd>{displayValue(printFamily.father_name)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>CNIC</dt>
+                    <dd>{displayValue(printFamily.father_cnic)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>Mobile</dt>
+                    <dd>{displayValue(printFamily.father_mobile)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>WhatsApp</dt>
+                    <dd>{displayValue(printFamily.father_whatsapp)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>Email</dt>
+                    <dd>{displayValue(printFamily.father_email)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>Occupation</dt>
+                    <dd>{displayValue(printFamily.father_occupation)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>Address</dt>
+                    <dd>{displayValue(printFamily.father_address)}</dd>
+                  </div>
+                </dl>
+              </section>
 
-          <section className="print-family-children">
-            <h3>Linked Children</h3>
-            <table className="print-family-children-table">
+              <section className="print-section">
+                <h3>Mother Details</h3>
+                <dl>
+                  <div className="print-field">
+                    <dt>Name</dt>
+                    <dd>{displayValue(printFamily.mother_name)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>CNIC</dt>
+                    <dd>{displayValue(printFamily.mother_cnic)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>Mobile</dt>
+                    <dd>{displayValue(printFamily.mother_mobile)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>WhatsApp</dt>
+                    <dd>{displayValue(printFamily.mother_whatsapp)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>Occupation</dt>
+                    <dd>{displayValue(printFamily.mother_occupation)}</dd>
+                  </div>
+                  <div className="print-field">
+                    <dt>Address</dt>
+                    <dd>{displayValue(printFamily.mother_address)}</dd>
+                  </div>
+                </dl>
+              </section>
+            </div>
+
+            <section className="print-family-children">
+              <h3>Linked Children</h3>
+              <table className="print-family-children-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Student ID</th>
+                    <th>Student Name</th>
+                    <th>Class</th>
+                    <th>Section</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {printChildren.length === 0 ? (
+                    <tr>
+                      <td colSpan={6}>
+                        No students linked to this family yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    printChildren.map((student, index) => (
+                      <tr key={student.id}>
+                        <td>{index + 1}</td>
+                        <td>{displayValue(student.admission_number)}</td>
+                        <td>{displayValue(student.student_name)}</td>
+                        <td>{displayValue(student.class_name)}</td>
+                        <td>{displayValue(student.section_name)}</td>
+                        <td>
+                          {displayValue(student.student_status).replaceAll(
+                            "_",
+                            " "
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </section>
+
+            <footer className="print-family-signatures">
+              <div>
+                <span>Father / Guardian Signature</span>
+                <i />
+              </div>
+              <div>
+                <span>Mother / Guardian Signature</span>
+                <i />
+              </div>
+              <div>
+                <span>School Representative</span>
+                <i />
+              </div>
+            </footer>
+          </article>,
+          printTarget
+        )}
+
+      {printTarget &&
+        directoryPreview.length > 0 &&
+        createPortal(
+          <article id="family-directory-print" aria-hidden="true">
+            <header className="print-directory-header">
+              <Image
+                src="/logo.png"
+                alt=""
+                width={58}
+                height={58}
+                unoptimized
+                className="print-family-logo"
+              />
+              <div>
+                <p className="print-family-kicker">Family directory</p>
+                <h1>The Creative Schooling System™</h1>
+                <p>Parent &amp; Family Management</p>
+              </div>
+              <div className="print-family-date">
+                <span>Generated</span>
+                <strong>{formatPrintDate(new Date().toISOString())}</strong>
+              </div>
+            </header>
+
+            <table className="print-directory-table">
               <thead>
                 <tr>
-                  <th>#</th>
-                  <th>Student ID</th>
-                  <th>Student Name</th>
-                  <th>Class</th>
-                  <th>Section</th>
+                  <th>Photo</th>
+                  <th>Family ID</th>
+                  <th>Father</th>
+                  <th>Mother</th>
+                  <th>Admission</th>
+                  <th>Contact</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
-                {printChildren.length === 0 ? (
-                  <tr>
-                    <td colSpan={6}>No students linked to this family yet.</td>
+                {directoryPreview.map((family) => (
+                  <tr key={family.id}>
+                    <td>
+                      {family.photo_url ? (
+                        <Image
+                          src={family.photo_url}
+                          alt=""
+                          width={38}
+                          height={38}
+                          unoptimized
+                          className="print-directory-photo"
+                        />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>{family.family_id}</td>
+                    <td>{displayValue(family.father_name)}</td>
+                    <td>{displayValue(family.mother_name)}</td>
+                    <td>{formatDate(family.admission_date)}</td>
+                    <td>
+                      Father: {displayValue(family.father_mobile)}
+                      <br />
+                      Mother: {displayValue(family.mother_mobile)}
+                      {family.father_email && (
+                        <>
+                          <br />
+                          {family.father_email}
+                        </>
+                      )}
+                    </td>
+                    <td>{family.is_active ? "Active" : "Inactive"}</td>
                   </tr>
-                ) : (
-                  printChildren.map((student, index) => (
-                    <tr key={student.id}>
-                      <td>{index + 1}</td>
-                      <td>{displayValue(student.admission_number)}</td>
-                      <td>{displayValue(student.student_name)}</td>
-                      <td>{displayValue(student.class_name)}</td>
-                      <td>{displayValue(student.section_name)}</td>
-                      <td>{displayValue(student.student_status).replaceAll("_", " ")}</td>
-                    </tr>
-                  ))
-                )}
+                ))}
               </tbody>
             </table>
-          </section>
-
-          <footer className="print-family-signatures">
-            <div><span>Father / Guardian Signature</span><i /></div>
-            <div><span>Mother / Guardian Signature</span><i /></div>
-            <div><span>School Representative</span><i /></div>
-          </footer>
-        </article>
-      ), printTarget)}
-
-      {printTarget && directoryPreview.length > 0 && createPortal((
-        <article id="family-directory-print" aria-hidden="true">
-          <header className="print-directory-header">
-            <Image
-              src="/logo.png"
-              alt=""
-              width={58}
-              height={58}
-              unoptimized
-              className="print-family-logo"
-            />
-            <div>
-              <p className="print-family-kicker">Family directory</p>
-              <h1>The Creative Schooling System™</h1>
-              <p>Parent & Family Management</p>
-            </div>
-            <div className="print-family-date">
-              <span>Generated</span>
-              <strong>{formatPrintDate(new Date().toISOString())}</strong>
-            </div>
-          </header>
-
-          <table className="print-directory-table">
-            <thead>
-              <tr>
-                <th>Photo</th>
-                <th>Family ID</th>
-                <th>Father</th>
-                <th>Mother</th>
-                <th>Admission</th>
-                <th>Contact</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {directoryPreview.map((family) => (
-                <tr key={family.id}>
-                  <td>
-                    {family.photo_url ? (
-                      <Image
-                        src={family.photo_url}
-                        alt=""
-                        width={38}
-                        height={38}
-                        unoptimized
-                        className="print-directory-photo"
-                      />
-                    ) : "—"}
-                  </td>
-                  <td>{family.family_id}</td>
-                  <td>{displayValue(family.father_name)}</td>
-                  <td>{displayValue(family.mother_name)}</td>
-                  <td>{formatDate(family.admission_date)}</td>
-                  <td>
-                    Father: {displayValue(family.father_mobile)}
-                    <br />
-                    Mother: {displayValue(family.mother_mobile)}
-                    {family.father_email && <><br />{family.father_email}</>}
-                  </td>
-                  <td>{family.is_active ? "Active" : "Inactive"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </article>
-      ), printTarget)}
+          </article>,
+          printTarget
+        )}
     </div>
   );
 }

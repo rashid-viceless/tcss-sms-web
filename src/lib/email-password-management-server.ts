@@ -1,4 +1,3 @@
-
 import "server-only";
 
 import { NextResponse } from "next/server";
@@ -29,6 +28,8 @@ type DatabaseError = {
   details?: string;
   hint?: string;
   status?: number;
+  name?: string;
+  cause?: unknown;
 };
 
 type FamilyRecord = {
@@ -87,12 +88,41 @@ function markNoStore(response: NextResponse) {
   return response;
 }
 
-function logDatabaseFailure(
-  operation: string,
-  error: DatabaseError
-) {
+function serializeAuthError(error: unknown) {
+  if (!error || typeof error !== "object") {
+    return {
+      code: "unknown",
+      status: null,
+      name: "UnknownError",
+      message: String(error ?? "No message"),
+      cause: null,
+    };
+  }
+
+  const err = error as DatabaseError & {
+    __isAuthError?: boolean;
+    cause?: { code?: string; message?: string };
+  };
+
+  return {
+    code: err.code || "unknown",
+    status: err.status ?? null,
+    name: err.name || (err.__isAuthError ? "AuthError" : "Error"),
+    message: err.message || "No message",
+    cause:
+      err.cause && typeof err.cause === "object"
+        ? {
+            code: err.cause.code ?? null,
+            message: err.cause.message ?? null,
+          }
+        : err.cause ?? null,
+  };
+}
+
+function logDatabaseFailure(operation: string, error: DatabaseError) {
   console.error(`Credential management ${operation} failed.`, {
     code: error.code || "unknown",
+    status: error.status ?? null,
     message: error.message || "No message",
     details: error.details || null,
     hint: error.hint || null,
@@ -109,10 +139,7 @@ async function authorizeManagement() {
     };
   }
 
-  const roleResponse = requireAnyRole(
-    authorization.actor,
-    ["SUPER_ADMIN"]
-  );
+  const roleResponse = requireAnyRole(authorization.actor, ["SUPER_ADMIN"]);
 
   if (roleResponse) {
     return {
@@ -150,7 +177,6 @@ async function fetchAllRows<T>(
     }
 
     const page = (data || []) as T[];
-
     rows.push(...page);
 
     if (page.length < 1000) {
@@ -170,10 +196,7 @@ async function loadAccountMetadata(
 }> {
   const profiles = new Map<string, UserProfile>();
   const roleCodes = new Map<string, string[]>();
-  const authUsers = new Map<
-    string,
-    { email: string | null }
-  >();
+  const authUsers = new Map<string, { email: string | null }>();
 
   for (let start = 0; start < userIds.length; start += 100) {
     const batch = userIds.slice(start, start + 100);
@@ -215,10 +238,7 @@ async function loadAccountMetadata(
 
       const codes = relatedRoles
         .map((role) => role?.role_code)
-        .filter(
-          (code): code is string =>
-            typeof code === "string"
-        );
+        .filter((code): code is string => typeof code === "string");
 
       roleCodes.set(assignment.user_id, [
         ...(roleCodes.get(assignment.user_id) || []),
@@ -233,17 +253,13 @@ async function loadAccountMetadata(
     const results = await Promise.all(
       batch.map(async (userId) => {
         try {
-          const { data, error } =
-            await admin.auth.admin.getUserById(userId);
+          const { data, error } = await admin.auth.admin.getUserById(userId);
 
           if (error || !data.user) {
             return [userId, null] as const;
           }
 
-          return [
-            userId,
-            { email: data.user.email || null },
-          ] as const;
+          return [userId, { email: data.user.email || null }] as const;
         } catch {
           return [userId, null] as const;
         }
@@ -307,21 +323,12 @@ function formatAccount(
 ): AccountListing {
   const userId = record.user_id;
 
-  const profile = userId
-    ? metadata.profiles.get(userId)
-    : null;
-
-  const authUser = userId
-    ? metadata.authUsers.get(userId)
-    : null;
+  const profile = userId ? metadata.profiles.get(userId) : null;
+  const authUser = userId ? metadata.authUsers.get(userId) : null;
 
   return {
     id: record.id,
-    email:
-      authUser?.email ||
-      profile?.email ||
-      recordEmail(record) ||
-      "",
+    email: authUser?.email || profile?.email || recordEmail(record) || "",
     status: accountStatus(userId, expectedRole, metadata),
   };
 }
@@ -350,20 +357,12 @@ export async function getCredentialDirectory() {
   ]);
 
   if (familyResult.error) {
-    logDatabaseFailure(
-      "FAMILIES table directory lookup",
-      familyResult.error
-    );
-
+    logDatabaseFailure("FAMILIES table directory lookup", familyResult.error);
     return failure("Unable to load family records.", 500);
   }
 
   if (teacherResult.error) {
-    logDatabaseFailure(
-      "STAFF table directory lookup",
-      teacherResult.error
-    );
-
+    logDatabaseFailure("STAFF table directory lookup", teacherResult.error);
     return failure("Unable to load teacher records.", 500);
   }
 
@@ -374,28 +373,15 @@ export async function getCredentialDirectory() {
     ...new Set(
       [...families, ...teachers]
         .map((record) => record.user_id)
-        .filter(
-          (userId): userId is string =>
-            typeof userId === "string"
-        )
+        .filter((userId): userId is string => typeof userId === "string")
     ),
   ];
 
-  const metadataResult = await loadAccountMetadata(
-    admin,
-    userIds
-  );
+  const metadataResult = await loadAccountMetadata(admin, userIds);
 
   if (metadataResult.error) {
-    logDatabaseFailure(
-      "account metadata lookup",
-      metadataResult.error
-    );
-
-    return failure(
-      "Unable to verify linked account status.",
-      500
-    );
+    logDatabaseFailure("account metadata lookup", metadataResult.error);
+    return failure("Unable to verify linked account status.", 500);
   }
 
   const metadata = metadataResult.metadata;
@@ -404,40 +390,19 @@ export async function getCredentialDirectory() {
     {
       parents: families.map((family) => ({
         ...formatAccount(family, "PARENT", metadata),
-
-        name:
-          family.father_name ||
-          family.mother_name ||
-          "Unnamed family",
-
-        familyId:
-          family.family_id ||
-          family.id,
-
+        name: family.father_name || family.mother_name || "Unnamed family",
+        familyId: family.family_id || family.id,
         identification: [
           `Family ID: ${family.family_id || family.id}`,
-          family.father_name
-            ? `Father: ${family.father_name}`
-            : null,
-          family.mother_name
-            ? `Mother: ${family.mother_name}`
-            : null,
-          recordPhone(family)
-            ? `Mobile: ${recordPhone(family)}`
-            : null,
+          family.father_name ? `Father: ${family.father_name}` : null,
+          family.mother_name ? `Mother: ${family.mother_name}` : null,
+          recordPhone(family) ? `Mobile: ${recordPhone(family)}` : null,
         ].filter(Boolean),
       })),
 
       teachers: teachers.map((teacher) => ({
         ...formatAccount(teacher, "TEACHER", metadata),
-
-        name: [
-          teacher.first_name,
-          teacher.last_name,
-        ]
-          .filter(Boolean)
-          .join(" "),
-
+        name: [teacher.first_name, teacher.last_name].filter(Boolean).join(" "),
         employeeNumber: teacher.employee_number,
       })),
     },
@@ -452,16 +417,11 @@ function getRoleCode(assignment: { roles: unknown }) {
 
   return roles
     .map((role) =>
-      typeof role === "object" &&
-      role !== null &&
-      "role_code" in role
+      typeof role === "object" && role !== null && "role_code" in role
         ? role.role_code
         : null
     )
-    .filter(
-      (code): code is string =>
-        typeof code === "string"
-    );
+    .filter((code): code is string => typeof code === "string");
 }
 
 async function findUserByEmail(
@@ -471,50 +431,62 @@ async function findUserByEmail(
   | { userId: string | null; error: null }
   | { userId: null; error: DatabaseError }
 > {
+  const normalizedTarget = email.trim().toLowerCase();
+
+  // Fast path: check user_profiles first before paginating auth.users
+  const { data: profileMatch, error: profileError } = await admin
+    .from("user_profiles")
+    .select("id")
+    .ilike("email", normalizedTarget)
+    .limit(1)
+    .maybeSingle();
+
+  if (!profileError && profileMatch?.id) {
+    return { userId: profileMatch.id, error: null };
+  }
+
   let page = 1;
   const perPage = 1000;
 
   while (true) {
-    const { data, error } =
-      await admin.auth.admin.listUsers({
-        page,
-        perPage,
-      });
+    const { data, error } = await admin.auth.admin.listUsers({
+      page,
+      perPage,
+    });
 
     if (error) {
       return { userId: null, error };
     }
 
     const match = data.users.find(
-      (user) => user.email?.toLowerCase() === email
+      (user) => user.email?.toLowerCase() === normalizedTarget
     );
 
     if (match) {
-      return {
-        userId: match.id,
-        error: null,
-      };
+      return { userId: match.id, error: null };
     }
 
     if (data.users.length < perPage) {
-      return {
-        userId: null,
-        error: null,
-      };
+      return { userId: null, error: null };
     }
 
     page += 1;
   }
 }
 
-function isDuplicateEmailError(
-  error: { code?: string; status?: number }
-) {
+function isDuplicateEmailError(error: {
+  code?: string;
+  status?: number;
+  message?: string;
+}) {
   const code = error.code?.toLowerCase() || "";
+  const message = error.message?.toLowerCase() || "";
 
   return (
     code === "email_exists" ||
-    code === "user_already_exists"
+    code === "user_already_exists" ||
+    message.includes("already been registered") ||
+    message.includes("already exists")
   );
 }
 
@@ -542,23 +514,15 @@ async function getRecord(
     .maybeSingle();
 }
 
-function recordDetails(
-  recordType: RecordType,
-  record: AccountRecord
-) {
+function recordDetails(recordType: RecordType, record: AccountRecord) {
   if (recordType === "parent") {
     const family = record as FamilyRecord;
 
     return {
       name:
-        [
-          family.father_name,
-          family.mother_name,
-        ]
-          .filter(Boolean)
-          .join(" & ") || "Parent",
-
-      phone: recordPhone(family),
+        [family.father_name, family.mother_name].filter(Boolean).join(" & ") ||
+        "Parent",
+      phone: recordPhone(family).trim(),
       role: "PARENT" as const,
     };
   }
@@ -566,14 +530,8 @@ function recordDetails(
   const teacher = record as TeacherRecord;
 
   return {
-    name: [
-      teacher.first_name,
-      teacher.last_name,
-    ]
-      .filter(Boolean)
-      .join(" "),
-
-    phone: teacher.phone,
+    name: [teacher.first_name, teacher.last_name].filter(Boolean).join(" "),
+    phone: (teacher.phone || "").trim(),
     role: "TEACHER" as const,
   };
 }
@@ -668,10 +626,7 @@ async function rollbackNewUser(
     .eq("user_id", userId);
 
   if (rolesResult.error) {
-    logDatabaseFailure(
-      "new account role cleanup",
-      rolesResult.error
-    );
+    logDatabaseFailure("new account role cleanup", rolesResult.error);
   }
 
   const profileResult = await admin
@@ -680,25 +635,22 @@ async function rollbackNewUser(
     .eq("id", userId);
 
   if (profileResult.error) {
-    logDatabaseFailure(
-      "new account profile cleanup",
-      profileResult.error
-    );
+    logDatabaseFailure("new account profile cleanup", profileResult.error);
   }
 
   try {
-    const { error } =
-      await admin.auth.admin.deleteUser(userId);
+    const { error } = await admin.auth.admin.deleteUser(userId);
 
     if (error) {
       console.error(
         "Credential management could not remove an unlinked Auth user.",
-        { code: error.code || "unknown" }
+        serializeAuthError(error)
       );
     }
-  } catch {
+  } catch (err) {
     console.error(
-      "Credential management could not remove an unlinked Auth user."
+      "Credential management could not remove an unlinked Auth user.",
+      serializeAuthError(err)
     );
   }
 }
@@ -713,164 +665,118 @@ async function createAndLinkUser(
 ) {
   const details = recordDetails(recordType, record);
 
-  const { data: role, error: roleLookupError } =
-    await admin
-      .from("roles")
-      .select("id")
-      .eq("role_code", details.role)
-      .maybeSingle();
+  const { data: role, error: roleLookupError } = await admin
+    .from("roles")
+    .select("id")
+    .eq("role_code", details.role)
+    .maybeSingle();
 
   if (roleLookupError) {
-    logDatabaseFailure(
-      "role lookup",
-      roleLookupError
-    );
-
-    return failure(
-      "Unable to prepare the linked account role.",
-      500
-    );
+    logDatabaseFailure("role lookup", roleLookupError);
+    return failure("Unable to prepare the linked account role.", 500);
   }
 
   if (!role?.id) {
-    return failure(
-      "The required account role is not configured.",
-      503
-    );
+    return failure("The required account role is not configured.", 503);
   }
 
   let createdUserId: string | null = null;
 
   try {
-    const { data, error } =
-      await admin.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: true,
-        user_metadata: {
-          full_name: details.name,
-          phone: details.phone,
-        },
-      });
+    const userMetadata: Record<string, string> = {
+      full_name: details.name,
+    };
+    if (details.phone) {
+      userMetadata.phone = details.phone;
+    }
+
+    const { data, error } = await admin.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: userMetadata,
+    });
 
     if (error || !data.user) {
       if (error && isDuplicateEmailError(error)) {
+        return failure("This email already belongs to an Auth account.", 409);
+      }
+
+      const serialized = serializeAuthError(error);
+      console.error(
+        "Credential management Auth user creation failed.",
+        serialized
+      );
+
+      if (serialized.status === 422 || serialized.code === "weak_password") {
         return failure(
-          "This email already belongs to an Auth account.",
-          409
+          serialized.message || "The email or password was rejected by Auth.",
+          422
         );
       }
 
-      console.error(
-        "Credential management Auth user creation failed.",
-        { code: error?.code || "unknown" }
-      );
-
-      return failure(
-        "Unable to create the Auth account.",
-        500
-      );
+      return failure("Unable to create the Auth account.", 500);
     }
 
     createdUserId = data.user.id;
 
-    const [profileResult, rolesResult] =
-      await Promise.all([
-        admin
-          .from("user_profiles")
-          .select("id")
-          .eq("id", createdUserId)
-          .maybeSingle(),
+    const [profileResult, rolesResult] = await Promise.all([
+      admin
+        .from("user_profiles")
+        .select("id")
+        .eq("id", createdUserId)
+        .maybeSingle(),
 
-        admin
-          .from("user_roles")
-          .select("user_id, roles(role_code)")
-          .eq("user_id", createdUserId),
-      ]);
+      admin
+        .from("user_roles")
+        .select("user_id, roles(role_code)")
+        .eq("user_id", createdUserId),
+    ]);
 
     if (profileResult.error || rolesResult.error) {
-      const error =
-        profileResult.error || rolesResult.error!;
-
-      logDatabaseFailure(
-        "new account relationship verification",
-        error
-      );
-
+      const error = profileResult.error || rolesResult.error!;
+      logDatabaseFailure("new account relationship verification", error);
       await rollbackNewUser(admin, createdUserId);
-
-      return failure(
-        "Unable to safely link the new account.",
-        500
-      );
+      return failure("Unable to safely link the new account.", 500);
     }
 
-    const existingRoleCodes = (
-      rolesResult.data || []
-    ).flatMap(getRoleCode);
+    const existingRoleCodes = (rolesResult.data || []).flatMap(getRoleCode);
 
     if (
       existingRoleCodes.length > 0 &&
-      (
-        existingRoleCodes.length !== 1 ||
-        existingRoleCodes[0] !== details.role
-      )
+      (existingRoleCodes.length !== 1 || existingRoleCodes[0] !== details.role)
     ) {
       await rollbackNewUser(admin, createdUserId);
-
-      return failure(
-        "The new account has an unexpected role assignment.",
-        409
-      );
+      return failure("The new account has an unexpected role assignment.", 409);
     }
 
-    const profileWrite = await admin
-      .from("user_profiles")
-      .upsert(
-        {
-          id: createdUserId,
-          full_name: details.name,
-          email,
-          phone: details.phone,
-          is_active: true,
-        },
-        { onConflict: "id" }
-      );
+    const profileWrite = await admin.from("user_profiles").upsert(
+      {
+        id: createdUserId,
+        full_name: details.name,
+        email,
+        phone: details.phone || null,
+        is_active: true,
+      },
+      { onConflict: "id" }
+    );
 
     if (profileWrite.error) {
-      logDatabaseFailure(
-        "new account profile save",
-        profileWrite.error
-      );
-
+      logDatabaseFailure("new account profile save", profileWrite.error);
       await rollbackNewUser(admin, createdUserId);
-
-      return failure(
-        "Unable to prepare the new account profile.",
-        500
-      );
+      return failure("Unable to prepare the new account profile.", 500);
     }
 
     if (existingRoleCodes.length === 0) {
-      const roleWrite = await admin
-        .from("user_roles")
-        .insert({
-          user_id: createdUserId,
-          role_id: role.id,
-        });
+      const roleWrite = await admin.from("user_roles").insert({
+        user_id: createdUserId,
+        role_id: role.id,
+      });
 
       if (roleWrite.error) {
-        logDatabaseFailure(
-          "new account role assignment",
-          roleWrite.error
-        );
-
+        logDatabaseFailure("new account role assignment", roleWrite.error);
         await rollbackNewUser(admin, createdUserId);
-
-        return failure(
-          "Unable to assign the required account role.",
-          500
-        );
+        return failure("Unable to assign the required account role.", 500);
       }
     }
 
@@ -882,15 +788,9 @@ async function createAndLinkUser(
       email
     );
 
-    if (
-      linkedRecord.error ||
-      !linkedRecord.data
-    ) {
+    if (linkedRecord.error || !linkedRecord.data) {
       if (linkedRecord.error) {
-        logDatabaseFailure(
-          "record linking",
-          linkedRecord.error
-        );
+        logDatabaseFailure("record linking", linkedRecord.error);
       }
 
       await rollbackNewUser(admin, createdUserId);
@@ -908,13 +808,14 @@ async function createAndLinkUser(
       },
       { headers: noStoreHeaders }
     );
-  } catch {
+  } catch (err) {
     if (createdUserId) {
       await rollbackNewUser(admin, createdUserId);
     }
 
     console.error(
-      "Credential management could not complete account linking."
+      "Credential management could not complete account linking.",
+      serializeAuthError(err)
     );
 
     return failure(
@@ -937,11 +838,7 @@ async function updateLinkedUser(
 ) {
   const details = recordDetails(recordType, record);
 
-  const [
-    profileResult,
-    rolesResult,
-    authResult,
-  ] = await Promise.all([
+  const [profileResult, rolesResult, authResult] = await Promise.all([
     admin
       .from("user_profiles")
       .select("id, full_name, email, is_active")
@@ -956,30 +853,14 @@ async function updateLinkedUser(
     admin.auth.admin.getUserById(userId),
   ]);
 
-  if (
-    profileResult.error ||
-    rolesResult.error
-  ) {
-    const error =
-      profileResult.error || rolesResult.error!;
-
-    logDatabaseFailure(
-      "linked account verification",
-      error
-    );
-
-    return failure(
-      "Unable to verify the linked account.",
-      500
-    );
+  if (profileResult.error || rolesResult.error) {
+    const error = profileResult.error || rolesResult.error!;
+    logDatabaseFailure("linked account verification", error);
+    return failure("Unable to verify the linked account.", 500);
   }
 
-  const profile =
-    profileResult.data as UserProfile | null;
-
-  const roleCodes = (
-    rolesResult.data || []
-  ).flatMap(getRoleCode);
+  const profile = profileResult.data as UserProfile | null;
+  const roleCodes = (rolesResult.data || []).flatMap(getRoleCode);
 
   if (
     !profile ||
@@ -990,21 +871,15 @@ async function updateLinkedUser(
     !authResult.data.user ||
     authResult.data.user.id !== userId
   ) {
-    return failure(
-      "The linked account is inconsistent or inactive.",
-      409
-    );
+    return failure("The linked account is inconsistent or inactive.", 409);
   }
 
-  const duplicate = await findUserByEmail(
-    admin,
-    email
-  );
+  const duplicate = await findUserByEmail(admin, email);
 
   if (duplicate.error) {
     console.error(
       "Credential management could not verify email uniqueness.",
-      { code: duplicate.error.code || "unknown" }
+      serializeAuthError(duplicate.error)
     );
 
     return failure(
@@ -1013,10 +888,7 @@ async function updateLinkedUser(
     );
   }
 
-  if (
-    duplicate.userId &&
-    duplicate.userId !== userId
-  ) {
+  if (duplicate.userId && duplicate.userId !== userId) {
     return failure(
       "This email already belongs to another Auth account.",
       409
@@ -1032,15 +904,8 @@ async function updateLinkedUser(
     .eq("id", userId);
 
   if (profileWrite.error) {
-    logDatabaseFailure(
-      "linked profile email update",
-      profileWrite.error
-    );
-
-    return failure(
-      "Unable to update the linked account profile.",
-      500
-    );
+    logDatabaseFailure("linked profile email update", profileWrite.error);
+    return failure("Unable to update the linked account profile.", 500);
   }
 
   const recordWrite = await updateRecordEmail(
@@ -1051,29 +916,18 @@ async function updateLinkedUser(
     email
   );
 
-  if (
-    recordWrite.error ||
-    !recordWrite.data
-  ) {
+  if (recordWrite.error || !recordWrite.data) {
     if (recordWrite.error) {
-      logDatabaseFailure(
-        "record email update",
-        recordWrite.error
-      );
+      logDatabaseFailure("record email update", recordWrite.error);
     }
 
     const rollback = await admin
       .from("user_profiles")
-      .update({
-        email: previousProfileEmail,
-      })
+      .update({ email: previousProfileEmail })
       .eq("id", userId);
 
     if (rollback.error) {
-      logDatabaseFailure(
-        "profile email rollback",
-        rollback.error
-      );
+      logDatabaseFailure("profile email rollback", rollback.error);
     }
 
     return failure(
@@ -1085,26 +939,17 @@ async function updateLinkedUser(
   }
 
   try {
-    const { error } =
-      await admin.auth.admin.updateUserById(
-        userId,
-        {
-          email,
-          password,
-          email_confirm: true,
-        }
-      );
+    const { error } = await admin.auth.admin.updateUserById(userId, {
+      email,
+      password,
+      email_confirm: true,
+    });
 
     if (error) {
-      const [
-        profileRollback,
-        recordRollback,
-      ] = await Promise.all([
+      const [profileRollback, recordRollback] = await Promise.all([
         admin
           .from("user_profiles")
-          .update({
-            email: previousProfileEmail,
-          })
+          .update({ email: previousProfileEmail })
           .eq("id", userId),
 
         rollbackRecordEmail(
@@ -1117,17 +962,11 @@ async function updateLinkedUser(
       ]);
 
       if (profileRollback.error) {
-        logDatabaseFailure(
-          "profile email rollback",
-          profileRollback.error
-        );
+        logDatabaseFailure("profile email rollback", profileRollback.error);
       }
 
       if (recordRollback.error) {
-        logDatabaseFailure(
-          "record email rollback",
-          recordRollback.error
-        );
+        logDatabaseFailure("record email rollback", recordRollback.error);
       }
 
       if (isDuplicateEmailError(error)) {
@@ -1139,24 +978,16 @@ async function updateLinkedUser(
 
       console.error(
         "Credential management Auth user update failed.",
-        { code: error.code || "unknown" }
+        serializeAuthError(error)
       );
 
-      return failure(
-        "Unable to update the linked Auth credentials.",
-        500
-      );
+      return failure("Unable to update the linked Auth credentials.", 500);
     }
-  } catch {
-    const [
-      profileRollback,
-      recordRollback,
-    ] = await Promise.all([
+  } catch (err) {
+    const [profileRollback, recordRollback] = await Promise.all([
       admin
         .from("user_profiles")
-        .update({
-          email: previousProfileEmail,
-        })
+        .update({ email: previousProfileEmail })
         .eq("id", userId),
 
       rollbackRecordEmail(
@@ -1169,23 +1000,19 @@ async function updateLinkedUser(
     ]);
 
     if (profileRollback.error) {
-      logDatabaseFailure(
-        "profile email rollback",
-        profileRollback.error
-      );
+      logDatabaseFailure("profile email rollback", profileRollback.error);
     }
 
     if (recordRollback.error) {
-      logDatabaseFailure(
-        "record email rollback",
-        recordRollback.error
-      );
+      logDatabaseFailure("record email rollback", recordRollback.error);
     }
 
-    return failure(
-      "Unable to update the linked Auth credentials.",
-      500
+    console.error(
+      "Credential management Auth user update threw.",
+      serializeAuthError(err)
     );
+
+    return failure("Unable to update the linked Auth credentials.", 500);
   }
 
   return NextResponse.json(
@@ -1197,9 +1024,7 @@ async function updateLinkedUser(
   );
 }
 
-export async function saveCredentials(
-  request: Request
-) {
+export async function saveCredentials(request: Request) {
   const authorization = await authorizeManagement();
 
   if (!authorization.actor) {
@@ -1212,17 +1037,13 @@ export async function saveCredentials(
   try {
     validOrigin =
       origin !== null &&
-      new URL(origin).origin ===
-        new URL(request.url).origin;
+      new URL(origin).origin === new URL(request.url).origin;
   } catch {
     validOrigin = false;
   }
 
   if (!validOrigin) {
-    return failure(
-      "Forbidden request origin.",
-      403
-    );
+    return failure("Forbidden request origin.", 403);
   }
 
   if (
@@ -1230,10 +1051,7 @@ export async function saveCredentials(
       .toLowerCase()
       .includes("application/json")
   ) {
-    return failure(
-      "Content-Type must be application/json.",
-      415
-    );
+    return failure("Content-Type must be application/json.", 415);
   }
 
   let body: unknown;
@@ -1241,37 +1059,22 @@ export async function saveCredentials(
   try {
     body = await request.json();
   } catch {
-    return failure(
-      "Invalid JSON request body.",
-      400
-    );
+    return failure("Invalid JSON request body.", 400);
   }
 
-  if (
-    typeof body !== "object" ||
-    body === null ||
-    Array.isArray(body)
-  ) {
-    return failure(
-      "Invalid credential data.",
-      400
-    );
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return failure("Invalid credential data.", 400);
   }
 
   const input = body as Record<string, unknown>;
 
   if (
     typeof input.recordType !== "string" ||
-    !allowedRecords.includes(
-      input.recordType as RecordType
-    ) ||
+    !allowedRecords.includes(input.recordType as RecordType) ||
     typeof input.recordId !== "string" ||
     !uuidPattern.test(input.recordId)
   ) {
-    return failure(
-      "A valid parent or teacher record is required.",
-      400
-    );
+    return failure("A valid parent or teacher record is required.", 400);
   }
 
   if (
@@ -1279,10 +1082,7 @@ export async function saveCredentials(
     input.email.length > 254 ||
     !emailPattern.test(input.email.trim())
   ) {
-    return failure(
-      "Enter a valid email address.",
-      400
-    );
+    return failure("Enter a valid email address.", 400);
   }
 
   if (
@@ -1290,53 +1090,31 @@ export async function saveCredentials(
     input.password.length < 8 ||
     input.password.length > 128
   ) {
-    return failure(
-      "Password must be between 8 and 128 characters.",
-      400
-    );
+    return failure("Password must be between 8 and 128 characters.", 400);
   }
 
-  const recordType =
-    input.recordType as RecordType;
-
-  const email = input.email
-    .trim()
-    .toLowerCase();
-
+  const recordType = input.recordType as RecordType;
+  const email = input.email.trim().toLowerCase();
   const password = input.password;
 
   const admin = createAdminClient();
 
-  const {
-    data: record,
-    error: recordError,
-  } = await getRecord(
+  const { data: record, error: recordError } = await getRecord(
     admin,
     recordType,
     input.recordId
   );
 
   if (recordError) {
-    logDatabaseFailure(
-      "record verification",
-      recordError
-    );
-
-    return failure(
-      "Unable to verify the selected record.",
-      500
-    );
+    logDatabaseFailure("record verification", recordError);
+    return failure("Unable to verify the selected record.", 500);
   }
 
   if (!record) {
-    return failure(
-      "The selected record was not found.",
-      404
-    );
+    return failure("The selected record was not found.", 404);
   }
 
-  const typedRecord =
-    record as AccountRecord;
+  const typedRecord = record as AccountRecord;
 
   if (typedRecord.user_id) {
     return updateLinkedUser(
@@ -1350,15 +1128,12 @@ export async function saveCredentials(
     );
   }
 
-  const duplicate = await findUserByEmail(
-    admin,
-    email
-  );
+  const duplicate = await findUserByEmail(admin, email);
 
   if (duplicate.error) {
     console.error(
       "Credential management could not verify email uniqueness.",
-      { code: duplicate.error.code || "unknown" }
+      serializeAuthError(duplicate.error)
     );
 
     return failure(

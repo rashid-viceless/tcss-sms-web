@@ -30,6 +30,7 @@ type DirectoryResponse = {
 };
 
 type Section = "Parent" | "Teachers";
+type RecordType = "parent" | "teacher";
 
 const statusStyles: Record<AccountStatus, string> = {
   "Not Set": "border-slate-200 bg-slate-50 text-slate-600",
@@ -37,13 +38,19 @@ const statusStyles: Record<AccountStatus, string> = {
   Error: "border-red-200 bg-red-50 text-red-700",
 };
 
+function rowKey(recordType: RecordType, id: string) {
+  return `${recordType}:${id}`;
+}
+
 export default function EmailPasswordManagement() {
   const [section, setSection] = useState<Section>("Parent");
   const [parents, setParents] = useState<CredentialRecord[]>([]);
   const [teachers, setTeachers] = useState<CredentialRecord[]>([]);
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [passwords, setPasswords] = useState<Record<string, string>>({});
-  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
+  const [visiblePasswords, setVisiblePasswords] = useState<
+    Record<string, boolean>
+  >({});
   const [saving, setSaving] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -69,12 +76,16 @@ export default function EmailPasswordManagement() {
         setParents(parentRecords);
         setTeachers(teacherRecords);
         setEmails(
-          Object.fromEntries(
-            [...parentRecords, ...teacherRecords].map((record) => [
-              record.id,
+          Object.fromEntries([
+            ...parentRecords.map((record) => [
+              rowKey("parent", record.id),
               record.email,
-            ])
-          )
+            ]),
+            ...teacherRecords.map((record) => [
+              rowKey("teacher", record.id),
+              record.email,
+            ]),
+          ])
         );
         setError("");
       } catch (loadError) {
@@ -96,12 +107,15 @@ export default function EmailPasswordManagement() {
     };
   }, []);
 
+  const recordType: RecordType = section === "Parent" ? "parent" : "teacher";
   const records = section === "Parent" ? parents : teachers;
 
   async function saveRecord(record: CredentialRecord) {
-    const email = emails[record.id] || "";
-    const password = passwords[record.id] || "";
-    setSaving(record.id);
+    const key = rowKey(recordType, record.id);
+    const normalizedEmail = (emails[key] || "").trim().toLowerCase();
+    const password = passwords[key] || "";
+
+    setSaving(key);
     setError("");
     setNotice("");
 
@@ -110,9 +124,9 @@ export default function EmailPasswordManagement() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          recordType: section === "Parent" ? "parent" : "teacher",
+          recordType,
           recordId: record.id,
-          email,
+          email: normalizedEmail,
           password,
         }),
       });
@@ -131,16 +145,27 @@ export default function EmailPasswordManagement() {
           row.id === record.id
             ? {
                 ...row,
-                email: email.trim().toLowerCase(),
+                email: normalizedEmail,
                 status: "Active" as const,
               }
             : row
         );
-      if (section === "Parent") setParents(update);
+
+      if (recordType === "parent") setParents(update);
       else setTeachers(update);
-      setPasswords((current) => ({ ...current, [record.id]: "" }));
+
+      setEmails((current) => ({ ...current, [key]: normalizedEmail }));
+      setPasswords((current) => ({ ...current, [key]: "" }));
       setNotice(payload.message || "Credentials saved successfully.");
     } catch (saveError) {
+      const markError = (rows: CredentialRecord[]) =>
+        rows.map((row) =>
+          row.id === record.id ? { ...row, status: "Error" as const } : row
+        );
+
+      if (recordType === "parent") setParents(markError);
+      else setTeachers(markError);
+
       setError(
         saveError instanceof Error
           ? saveError.message
@@ -151,10 +176,10 @@ export default function EmailPasswordManagement() {
     }
   }
 
-  function togglePassword(recordId: string) {
+  function togglePassword(key: string) {
     setVisiblePasswords((current) => ({
       ...current,
-      [recordId]: !current[recordId],
+      [key]: !current[key],
     }));
   }
 
@@ -198,12 +223,13 @@ export default function EmailPasswordManagement() {
               type="button"
               role="tab"
               aria-selected={section === tab}
+              disabled={saving !== null}
               onClick={() => {
                 setSection(tab);
                 setError("");
                 setNotice("");
               }}
-              className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-3 text-sm font-bold transition ${
+              className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-3 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                 section === tab
                   ? "bg-[#061D42] text-white shadow"
                   : "text-slate-600 hover:bg-slate-100"
@@ -270,121 +296,124 @@ export default function EmailPasswordManagement() {
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {records.map((record) => (
-                <form
-                  key={record.id}
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void saveRecord(record);
-                  }}
-                  className="grid gap-5 px-5 py-6 sm:px-7 xl:grid-cols-[minmax(220px,1fr)_minmax(200px,1.1fr)_minmax(240px,1.2fr)_auto]"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className="truncate font-bold text-[#061D42]">
-                        {record.name}
-                      </h3>
-                      <span
-                        className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold ${statusStyles[record.status]}`}
-                      >
-                        {record.status}
-                      </span>
+              {records.map((record) => {
+                const key = rowKey(recordType, record.id);
+                return (
+                  <form
+                    key={key}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void saveRecord(record);
+                    }}
+                    className="grid gap-5 px-5 py-6 sm:px-7 xl:grid-cols-[minmax(220px,1fr)_minmax(200px,1.1fr)_minmax(240px,1.2fr)_auto]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h3 className="truncate font-bold text-[#061D42]">
+                          {record.name}
+                        </h3>
+                        <span
+                          className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold ${statusStyles[record.status]}`}
+                        >
+                          {record.status}
+                        </span>
+                      </div>
+                      {record.employeeNumber ? (
+                        <p className="mt-2 text-xs font-semibold text-slate-600">
+                          Employee No. {record.employeeNumber}
+                        </p>
+                      ) : (
+                        <ul className="mt-2 space-y-1 text-xs text-slate-500">
+                          {record.identification?.map((detail) => (
+                            <li key={detail}>{detail}</li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
-                    {record.employeeNumber ? (
-                      <p className="mt-2 text-xs font-semibold text-slate-600">
-                        Employee No. {record.employeeNumber}
-                      </p>
-                    ) : (
-                      <ul className="mt-2 space-y-1 text-xs text-slate-500">
-                        {record.identification?.map((detail) => (
-                          <li key={detail}>{detail}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
 
-                  <label className="block text-xs font-bold text-slate-600">
-                    <span className="mb-1.5 flex items-center gap-1.5">
-                      <Mail size={14} className="text-[#B77712]" />
-                      Email
-                    </span>
-                    <input
-                      type="email"
-                      required
-                      maxLength={254}
-                      autoComplete="off"
-                      value={emails[record.id] || ""}
-                      onChange={(event) =>
-                        setEmails((current) => ({
-                          ...current,
-                          [record.id]: event.target.value,
-                        }))
-                      }
-                      className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 outline-none transition focus:border-[#17447A] focus:ring-2 focus:ring-blue-100"
-                      placeholder="name@example.com"
-                    />
-                  </label>
-
-                  <label className="block text-xs font-bold text-slate-600">
-                    <span className="mb-1.5 flex items-center gap-1.5">
-                      <KeyRound size={14} className="text-[#B77712]" />
-                      New password
-                    </span>
-                    <span className="relative block">
+                    <label className="block text-xs font-bold text-slate-600">
+                      <span className="mb-1.5 flex items-center gap-1.5">
+                        <Mail size={14} className="text-[#B77712]" />
+                        Email
+                      </span>
                       <input
-                        type={visiblePasswords[record.id] ? "text" : "password"}
+                        type="email"
                         required
-                        minLength={8}
-                        maxLength={128}
-                        autoComplete="new-password"
-                        value={passwords[record.id] || ""}
+                        maxLength={254}
+                        autoComplete="off"
+                        value={emails[key] || ""}
                         onChange={(event) =>
-                          setPasswords((current) => ({
+                          setEmails((current) => ({
                             ...current,
-                            [record.id]: event.target.value,
+                            [key]: event.target.value,
                           }))
                         }
-                        className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 pr-11 text-sm font-medium text-slate-800 outline-none transition focus:border-[#17447A] focus:ring-2 focus:ring-blue-100"
-                        placeholder="At least 8 characters"
+                        className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 outline-none transition focus:border-[#17447A] focus:ring-2 focus:ring-blue-100"
+                        placeholder="name@example.com"
                       />
-                      <button
-                        type="button"
-                        aria-label={
-                          visiblePasswords[record.id]
-                            ? "Hide password"
-                            : "Show password"
-                        }
-                        onClick={() => togglePassword(record.id)}
-                        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-slate-500 hover:text-[#061D42]"
-                      >
-                        {visiblePasswords[record.id] ? (
-                          <EyeOff size={17} />
-                        ) : (
-                          <Eye size={17} />
-                        )}
-                      </button>
-                    </span>
-                    <span className="mt-1.5 block font-normal text-slate-400">
-                      Enter a new password to set or change credentials.
-                    </span>
-                  </label>
+                    </label>
 
-                  <div className="flex items-end xl:justify-end">
-                    <button
-                      type="submit"
-                      disabled={saving === record.id}
-                      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#FFA928] px-4 text-sm font-extrabold text-[#061D42] transition hover:bg-orange-300 disabled:cursor-not-allowed disabled:opacity-50 xl:w-auto"
-                    >
-                      {saving === record.id ? (
-                        <LoaderCircle size={16} className="animate-spin" />
-                      ) : (
-                        <Save size={16} />
-                      )}
-                      Save Credentials
-                    </button>
-                  </div>
-                </form>
-              ))}
+                    <label className="block text-xs font-bold text-slate-600">
+                      <span className="mb-1.5 flex items-center gap-1.5">
+                        <KeyRound size={14} className="text-[#B77712]" />
+                        New password
+                      </span>
+                      <span className="relative block">
+                        <input
+                          type={visiblePasswords[key] ? "text" : "password"}
+                          required
+                          minLength={8}
+                          maxLength={128}
+                          autoComplete="new-password"
+                          value={passwords[key] || ""}
+                          onChange={(event) =>
+                            setPasswords((current) => ({
+                              ...current,
+                              [key]: event.target.value,
+                            }))
+                          }
+                          className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 pr-11 text-sm font-medium text-slate-800 outline-none transition focus:border-[#17447A] focus:ring-2 focus:ring-blue-100"
+                          placeholder="At least 8 characters"
+                        />
+                        <button
+                          type="button"
+                          aria-label={
+                            visiblePasswords[key]
+                              ? "Hide password"
+                              : "Show password"
+                          }
+                          onClick={() => togglePassword(key)}
+                          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-slate-500 hover:text-[#061D42]"
+                        >
+                          {visiblePasswords[key] ? (
+                            <EyeOff size={17} />
+                          ) : (
+                            <Eye size={17} />
+                          )}
+                        </button>
+                      </span>
+                      <span className="mt-1.5 block font-normal text-slate-400">
+                        Enter a new password to set or change credentials.
+                      </span>
+                    </label>
+
+                    <div className="flex items-end xl:justify-end">
+                      <button
+                        type="submit"
+                        disabled={saving === key}
+                        className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#FFA928] px-4 text-sm font-extrabold text-[#061D42] transition hover:bg-orange-300 disabled:cursor-not-allowed disabled:opacity-50 xl:w-auto"
+                      >
+                        {saving === key ? (
+                          <LoaderCircle size={16} className="animate-spin" />
+                        ) : (
+                          <Save size={16} />
+                        )}
+                        Save Credentials
+                      </button>
+                    </div>
+                  </form>
+                );
+              })}
             </div>
           )}
         </section>

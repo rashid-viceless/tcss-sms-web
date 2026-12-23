@@ -1,4 +1,3 @@
-
 "use client";
 
 import {
@@ -101,10 +100,10 @@ const navigation = [
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "parent-profile", label: "Parent Profile", icon: UserRound },
   {
-  id: "leave",
-  label: "Leave Management",
-  icon: CalendarDays,
-},
+    id: "leave",
+    label: "Leave Management",
+    icon: CalendarDays,
+  },
 ] as const;
 
 function objectValue(value: unknown): Row {
@@ -1068,7 +1067,9 @@ function ReceiptSlip({
               <ReceiptText size={21} />
             </span>
             <div>
-              <h2 className="font-extrabold">Payment Receipt</h2>
+              <h2 id="receipt-title" className="font-extrabold">
+                Payment Receipt
+              </h2>
               <p className="text-xs text-blue-100">
                 The Creative Schooling System
               </p>
@@ -1429,12 +1430,12 @@ export default function ParentPortal() {
     let active = true;
 
     if (
-  !selectedChildId ||
-  activeModule === "parent-profile" ||
-  activeModule === "children" ||
-  activeModule === "notifications" ||
-  activeModule === "leave"
-) {
+      !selectedChildId ||
+      activeModule === "parent-profile" ||
+      activeModule === "children" ||
+      activeModule === "notifications" ||
+      activeModule === "leave"
+    ) {
       return () => {
         active = false;
       };
@@ -1602,11 +1603,11 @@ export default function ParentPortal() {
         .finally(() => setModuleLoading(false));
     } else {
       setModuleLoading(
-  moduleId !== "parent-profile" &&
-    moduleId !== "children" &&
-    moduleId !== "leave" &&
-    Boolean(selectedChildId)
-);
+        moduleId !== "parent-profile" &&
+          moduleId !== "children" &&
+          moduleId !== "leave" &&
+          Boolean(selectedChildId)
+      );
     }
 
     setMobileOpen(false);
@@ -1712,273 +1713,271 @@ export default function ParentPortal() {
 
   function moduleContent() {
     if (activeModule === "leave") {
-  return <ParentLeavePanel children={verifiedPortal.children} />;
-}
-if (activeModule === "parent-profile") {
-  const parent = verifiedPortal.parent;
-  const profilePhoto = verifiedPortal.profile.profile_photo_url;
+      return <ParentLeavePanel children={verifiedPortal.children} />;
+    }
 
-  const profileFields = [
-    {
-      label: "Father / Guardian",
-      value: text(parent.father_name),
-      icon: UserRound,
-    },
-    {
-      label: "Mother",
-      value: text(parent.mother_name),
-      icon: Users,
-    },
-    {
-      label: "Primary Phone",
-      value: text(parent.primary_phone),
-      icon: MessageCircle,
-    },
-    {
-      label: "Secondary Phone",
-      value: text(parent.secondary_phone),
-      icon: MessageCircle,
-    },
-    {
-      label: "Email Address",
-      value: text(parent.email || verifiedPortal.profile.email),
-      icon: Bell,
-    },
-    {
-      label: "Occupation",
-      value: text(parent.occupation),
-      icon: GraduationCap,
-    },
-  ];
+    if (activeModule === "parent-profile") {
+      const parent = verifiedPortal.parent;
+      const profilePhoto = verifiedPortal.profile.profile_photo_url;
 
-  return (
-    <div className="space-y-5">
-      {/* Parent Profile Header */}
-      <section className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="relative overflow-hidden bg-gradient-to-r from-[#061D42] via-[#0B2D58] to-[#173F70] px-5 py-6 sm:px-7 sm:py-7">
-          <div className="pointer-events-none absolute -right-12 -top-20 h-56 w-56 rounded-full border-[30px] border-white/5" />
-          <div className="pointer-events-none absolute -bottom-20 right-1/3 h-40 w-40 rounded-full bg-[#FFA928]/10 blur-2xl" />
+      const profileFields = [
+        {
+          label: "Father / Guardian",
+          value: text(parent.father_name),
+          icon: UserRound,
+        },
+        {
+          label: "Mother",
+          value: text(parent.mother_name),
+          icon: Users,
+        },
+        {
+          label: "Primary Phone",
+          value: text(parent.primary_phone),
+          icon: MessageCircle,
+        },
+        {
+          label: "Secondary Phone",
+          value: text(parent.secondary_phone),
+          icon: MessageCircle,
+        },
+        {
+          label: "Email Address",
+          value: text(parent.email || verifiedPortal.profile.email),
+          icon: Bell,
+        },
+        {
+          label: "Occupation",
+          value: text(parent.occupation),
+          icon: GraduationCap,
+        },
+      ];
 
-          <div className="relative flex flex-wrap items-center gap-4 sm:gap-5">
-            <div className="relative flex h-[76px] w-[76px] shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-white/30 bg-white/10 text-2xl font-black text-[#FFA928] shadow-lg">
-              {profilePhoto ? (
-                <Image
-                  src={profilePhoto}
-                  alt={fullName}
-                  fill
-                  unoptimized
-                  sizes="76px"
-                  className="object-cover"
-                />
-              ) : (
-                initials
-              )}
-            </div>
+      return (
+        <div className="space-y-5">
+          <section className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="relative overflow-hidden bg-gradient-to-r from-[#061D42] via-[#0B2D58] to-[#173F70] px-5 py-6 sm:px-7 sm:py-7">
+              <div className="pointer-events-none absolute -right-12 -top-20 h-56 w-56 rounded-full border-[30px] border-white/5" />
+              <div className="pointer-events-none absolute -bottom-20 right-1/3 h-40 w-40 rounded-full bg-[#FFA928]/10 blur-2xl" />
 
-            <div className="min-w-0 flex-1">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[9px] font-extrabold tracking-[1.5px] text-amber-300">
-                <CheckCircle2 size={12} />
-                PARENT ACCOUNT
-              </div>
-
-              <h3 className="mt-2 truncate text-xl font-black tracking-tight text-white sm:text-2xl">
-                {fullName}
-              </h3>
-
-              <p className="mt-1 truncate text-xs text-blue-100">
-                {text(verifiedPortal.profile.email, "Email not provided")}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-white/15 bg-white/10 px-3 py-2">
-              <p className="text-[9px] font-bold uppercase tracking-wider text-blue-100">
-                Account
-              </p>
-              <p className="mt-1 flex items-center gap-1.5 text-xs font-bold text-emerald-300">
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                Active
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 divide-x divide-slate-100 border-t border-slate-100 sm:grid-cols-3">
-          <div className="px-4 py-3">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Linked Children
-            </p>
-            <p className="mt-1 text-lg font-extrabold text-[#061D42]">
-              {verifiedPortal.children.length}
-            </p>
-          </div>
-
-          <div className="px-4 py-3">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Primary Contact
-            </p>
-            <p className="mt-1 truncate text-sm font-bold text-[#061D42]">
-              {text(parent.primary_phone)}
-            </p>
-          </div>
-
-          <div className="col-span-2 border-t border-slate-100 px-4 py-3 sm:col-span-1 sm:border-t-0">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Parent Portal
-            </p>
-            <p className="mt-1 text-sm font-bold text-[#061D42]">
-              The Creative Schooling System
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Parent Information */}
-      <section className="space-y-3">
-        <SectionHeading
-          icon={UserRound}
-          title="Personal Information"
-          description="Your registered parent and guardian details"
-        />
-
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {profileFields.map((field) => {
-            const Icon = field.icon;
-
-            return (
-              <article
-                key={field.label}
-                className="group flex min-w-0 items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm transition-all hover:border-amber-300 hover:shadow-md"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-[#061D42] transition-colors group-hover:bg-amber-50 group-hover:text-amber-700">
-                  <Icon size={17} />
-                </span>
+              <div className="relative flex flex-wrap items-center gap-4 sm:gap-5">
+                <div className="relative flex h-[76px] w-[76px] shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-white/30 bg-white/10 text-2xl font-black text-[#FFA928] shadow-lg">
+                  {profilePhoto ? (
+                    <Image
+                      src={profilePhoto}
+                      alt={fullName}
+                      fill
+                      unoptimized
+                      sizes="76px"
+                      className="object-cover"
+                    />
+                  ) : (
+                    initials
+                  )}
+                </div>
 
                 <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    {field.label}
-                  </p>
-                  <p className="mt-1 break-words text-sm font-bold leading-5 text-[#061D42]">
-                    {field.value}
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[9px] font-extrabold tracking-[1.5px] text-amber-300">
+                    <CheckCircle2 size={12} />
+                    PARENT ACCOUNT
+                  </div>
+
+                  <h3 className="mt-2 truncate text-xl font-black tracking-tight text-white sm:text-2xl">
+                    {fullName}
+                  </h3>
+
+                  <p className="mt-1 truncate text-xs text-blue-100">
+                    {text(verifiedPortal.profile.email, "Email not provided")}
                   </p>
                 </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
 
-      {/* Address */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
-            <LayoutDashboard size={19} />
-          </span>
+                <div className="rounded-xl border border-white/15 bg-white/10 px-3 py-2">
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-blue-100">
+                    Account
+                  </p>
+                  <p className="mt-1 flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                    Active
+                  </p>
+                </div>
+              </div>
+            </div>
 
-          <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-extrabold text-[#061D42]">
-              Residential Address
-            </h3>
-            <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-600">
-              {text(parent.address, "No residential address provided.")}
-            </p>
-          </div>
-        </div>
-      </section>
+            <div className="grid grid-cols-2 divide-x divide-slate-100 border-t border-slate-100 sm:grid-cols-3">
+              <div className="px-4 py-3">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Linked Children
+                </p>
+                <p className="mt-1 text-lg font-extrabold text-[#061D42]">
+                  {verifiedPortal.children.length}
+                </p>
+              </div>
 
-      {/* Password Settings */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="mb-4 flex items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#061D42]">
-            <Eye size={19} />
-          </span>
+              <div className="px-4 py-3">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Primary Contact
+                </p>
+                <p className="mt-1 truncate text-sm font-bold text-[#061D42]">
+                  {text(parent.primary_phone)}
+                </p>
+              </div>
 
-          <div>
-            <h3 className="text-sm font-extrabold text-[#061D42]">
-              Security & Password
-            </h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Keep your parent account secure by updating your password.
-            </p>
-          </div>
-        </div>
+              <div className="col-span-2 border-t border-slate-100 px-4 py-3 sm:col-span-1 sm:border-t-0">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Parent Portal
+                </p>
+                <p className="mt-1 text-sm font-bold text-[#061D42]">
+                  The Creative Schooling System
+                </p>
+              </div>
+            </div>
+          </section>
 
-        <form
-          onSubmit={changePassword}
-          className="grid gap-3 sm:grid-cols-2"
-        >
-          <label className="block text-xs font-bold text-slate-600">
-            New Password
-            <span className="mt-1 flex rounded-xl border border-slate-300 transition-colors focus-within:border-[#FFA928] focus-within:ring-2 focus-within:ring-amber-100">
-              <input
-                type={showNewPassword ? "text" : "password"}
-                autoComplete="new-password"
-                minLength={8}
-                required
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-                className="min-w-0 flex-1 rounded-l-xl bg-transparent px-3 py-2.5 text-sm outline-none"
-              />
-              <button
-                type="button"
-                aria-label={showNewPassword ? "Hide password" : "Show password"}
-                onClick={() => setShowNewPassword((visible) => !visible)}
-                className="px-3 text-slate-500 hover:text-[#061D42]"
-              >
-                {showNewPassword ? (
-                  <EyeOff size={17} />
-                ) : (
-                  <Eye size={17} />
-                )}
-              </button>
-            </span>
-          </label>
-
-          <label className="block text-xs font-bold text-slate-600">
-            Confirm New Password
-            <input
-              type={showNewPassword ? "text" : "password"}
-              autoComplete="new-password"
-              minLength={8}
-              required
-              value={confirmPassword}
-              onChange={(event) => setConfirmPassword(event.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none transition-colors focus:border-[#FFA928] focus:ring-2 focus:ring-amber-100"
+          <section className="space-y-3">
+            <SectionHeading
+              icon={UserRound}
+              title="Personal Information"
+              description="Your registered parent and guardian details"
             />
-          </label>
 
-          {passwordError && (
-            <p
-              role="alert"
-              className="rounded-lg bg-red-50 p-3 text-xs font-medium text-red-700 sm:col-span-2"
-            >
-              {passwordError}
-            </p>
-          )}
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {profileFields.map((field) => {
+                const Icon = field.icon;
 
-          {passwordMessage && (
-            <p
-              role="status"
-              className="rounded-lg bg-emerald-50 p-3 text-xs font-medium text-emerald-700 sm:col-span-2"
-            >
-              {passwordMessage}
-            </p>
-          )}
+                return (
+                  <article
+                    key={field.label}
+                    className="group flex min-w-0 items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm transition-all hover:border-amber-300 hover:shadow-md"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-[#061D42] transition-colors group-hover:bg-amber-50 group-hover:text-amber-700">
+                      <Icon size={17} />
+                    </span>
 
-          <div className="sm:col-span-2">
-            <button
-              type="submit"
-              disabled={passwordLoading}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#061D42] px-5 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-[#0a2b5f] disabled:cursor-wait disabled:opacity-60"
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        {field.label}
+                      </p>
+                      <p className="mt-1 break-words text-sm font-bold leading-5 text-[#061D42]">
+                        {field.value}
+                      </p>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+                <LayoutDashboard size={19} />
+              </span>
+
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-extrabold text-[#061D42]">
+                  Residential Address
+                </h3>
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-600">
+                  {text(parent.address, "No residential address provided.")}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+            <div className="mb-4 flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#061D42]">
+                <Eye size={19} />
+              </span>
+
+              <div>
+                <h3 className="text-sm font-extrabold text-[#061D42]">
+                  Security & Password
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Keep your parent account secure by updating your password.
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={changePassword}
+              className="grid gap-3 sm:grid-cols-2"
             >
-              <CheckCircle2 size={15} />
-              {passwordLoading ? "Updating..." : "Update Password"}
-            </button>
-          </div>
-        </form>
-      </section>
-    </div>
-  );
-}
+              <label className="block text-xs font-bold text-slate-600">
+                New Password
+                <span className="mt-1 flex rounded-xl border border-slate-300 transition-colors focus-within:border-[#FFA928] focus-within:ring-2 focus-within:ring-amber-100">
+                  <input
+                    type={showNewPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    minLength={8}
+                    required
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    className="min-w-0 flex-1 rounded-l-xl bg-transparent px-3 py-2.5 text-sm outline-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showNewPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowNewPassword((visible) => !visible)}
+                    className="px-3 text-slate-500 hover:text-[#061D42]"
+                  >
+                    {showNewPassword ? (
+                      <EyeOff size={17} />
+                    ) : (
+                      <Eye size={17} />
+                    )}
+                  </button>
+                </span>
+              </label>
+
+              <label className="block text-xs font-bold text-slate-600">
+                Confirm New Password
+                <input
+                  type={showNewPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none transition-colors focus:border-[#FFA928] focus:ring-2 focus:ring-amber-100"
+                />
+              </label>
+
+              {passwordError && (
+                <p
+                  role="alert"
+                  className="rounded-lg bg-red-50 p-3 text-xs font-medium text-red-700 sm:col-span-2"
+                >
+                  {passwordError}
+                </p>
+              )}
+
+              {passwordMessage && (
+                <p
+                  role="status"
+                  className="rounded-lg bg-emerald-50 p-3 text-xs font-medium text-emerald-700 sm:col-span-2"
+                >
+                  {passwordMessage}
+                </p>
+              )}
+
+              <div className="sm:col-span-2">
+                <button
+                  type="submit"
+                  disabled={passwordLoading}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#061D42] px-5 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-[#0a2b5f] disabled:cursor-wait disabled:opacity-60"
+                >
+                  <CheckCircle2 size={15} />
+                  {passwordLoading ? "Updating..." : "Update Password"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      );
+    }
+
     if (activeModule === "children") {
       return verifiedPortal.children.length ? (
         <div className="grid gap-4 md:grid-cols-2">
@@ -2629,11 +2628,9 @@ if (activeModule === "parent-profile") {
 
       const billed = Number(moduleData?.billed || 0);
       const paid = Number(moduleData?.paid || 0);
-      const balance = Number(moduleData?.balance || 0);
 
       const safeBilled = Number.isFinite(billed) ? billed : 0;
       const safePaid = Number.isFinite(paid) ? paid : 0;
-      const safeBalance = Number.isFinite(balance) ? balance : 0;
 
       const paymentProgress =
         safeBilled > 0

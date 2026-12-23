@@ -145,6 +145,16 @@ function extractRequests(body: ApiResponse): ParentLeaveRequest[] {
   return [];
 }
 
+async function fetchLeaveRequests(): Promise<ParentLeaveRequest[]> {
+  const response = await fetch("/api/parent/leave", {
+    method: "GET",
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+  });
+  const body = await readApiResponse(response);
+  return extractRequests(body);
+}
+
 export default function ParentLeavePanel({
   children,
 }: {
@@ -166,13 +176,8 @@ export default function ParentLeavePanel({
   const loadRequests = useCallback(async () => {
     setPageError("");
     try {
-      const response = await fetch("/api/parent/leave", {
-        method: "GET",
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-      });
-      const body = await readApiResponse(response);
-      setRequests(extractRequests(body));
+      const nextRequests = await fetchLeaveRequests();
+      setRequests(nextRequests);
     } catch (error) {
       setPageError(
         error instanceof Error ? error.message : "Unable to load leave history."
@@ -183,8 +188,28 @@ export default function ParentLeavePanel({
   }, []);
 
   useEffect(() => {
-    void loadRequests();
-  }, [loadRequests]);
+    let active = true;
+
+    fetchLeaveRequests()
+      .then((nextRequests) => {
+        if (!active) return;
+        setRequests(nextRequests);
+        setPageError("");
+      })
+      .catch((error) => {
+        if (!active) return;
+        setPageError(
+          error instanceof Error ? error.message : "Unable to load leave history."
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const selectedChildren = useMemo(
     () => children.filter((child) => selectedStudentIds.includes(child.id)),

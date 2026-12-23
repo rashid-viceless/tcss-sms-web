@@ -128,8 +128,36 @@ function RegistrationManagementContent() {
   }, [supabase]);
 
   useEffect(() => {
-    loadRegistrations();
-  }, [loadRegistrations]);
+    let active = true;
+
+    async function fetchInitialRegistrations() {
+      try {
+        const { data, error: dbErr } = await supabase
+          .from("registration_slips")
+          .select("*")
+          .order("created_at", { ascending: false });
+
+        if (!active) return;
+        if (dbErr) throw new Error(dbErr.message);
+
+        setRecords((data ?? []) as RegistrationSlip[]);
+        setError(null);
+      } catch (err: unknown) {
+        if (!active) return;
+        setError(
+          err instanceof Error ? err.message : "Failed to load registrations."
+        );
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void fetchInitialRegistrations();
+
+    return () => {
+      active = false;
+    };
+  }, [supabase]);
 
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase();

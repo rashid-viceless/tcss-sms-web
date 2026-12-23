@@ -243,6 +243,252 @@ function escapeCsvCell(val: string | number): string {
   return str;
 }
 
+async function requestDashboardData(dateStr: string): Promise<{
+  nextData: DashboardSummaryData;
+  warning: string | null;
+}> {
+  const yesterdayStr = shiftDateIso(dateStr, -1);
+  const monthStr = dateStr.slice(0, 7);
+
+  const safeJson = async (url: string) => {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch {
+      return null;
+    }
+  };
+
+  const sessionsPayload = await safeJson("/api/academic-sessions");
+  const sessionsList = extractRecords(sessionsPayload, ["sessions", "data"]);
+
+  const activeSession =
+    sessionsList.find((s) => Boolean(s.is_active)) || sessionsList[0] || null;
+
+  const sessionId = activeSession?.id ? String(activeSession.id) : "";
+  const sessionName = activeSession?.session_name
+    ? String(activeSession.session_name)
+    : "Current Session";
+  const sessionStart =
+    typeof activeSession?.start_date === "string"
+      ? activeSession.start_date.slice(0, 10)
+      : undefined;
+  const sessionEnd =
+    typeof activeSession?.end_date === "string"
+      ? activeSession.end_date.slice(0, 10)
+      : undefined;
+
+  const effectiveToday = clampDate(dateStr, sessionStart, sessionEnd);
+  const monthStartRaw = `${effectiveToday.slice(0, 7)}-01`;
+  const rangeFrom = clampDate(monthStartRaw, sessionStart, sessionEnd);
+  const rangeTo = clampDate(effectiveToday, rangeFrom, sessionEnd);
+
+  const stuSummaryUrl = sessionId
+    ? `/api/attendance/summary?academic_session_id=${encodeURIComponent(
+        sessionId
+      )}&today=${encodeURIComponent(effectiveToday)}&date_from=${encodeURIComponent(
+        rangeFrom
+      )}&date_to=${encodeURIComponent(rangeTo)}`
+    : null;
+
+  const teaSummaryUrl = `/api/teacher-attendance/summary?today=${encodeURIComponent(
+    dateStr
+  )}&date_from=${encodeURIComponent(
+    `${dateStr.slice(0, 7)}-01`
+  )}&date_to=${encodeURIComponent(dateStr)}`;
+
+  const [
+    feeRep,
+    genRep,
+    stuSum,
+    teaSum,
+    studentsPayload,
+    teachersMainPayload,
+    teachersListPayload,
+  ] = await Promise.all([
+    safeJson(`/api/fees/summary?date=${encodeURIComponent(dateStr)}`),
+    safeJson(`/api/reports?date=${encodeURIComponent(dateStr)}`),
+    stuSummaryUrl ? safeJson(stuSummaryUrl) : Promise.resolve(null),
+    safeJson(teaSummaryUrl),
+    safeJson(`/api/students/list?limit=1000`),
+    safeJson(`/api/teachers?limit=1000`),
+    safeJson(`/api/teachers/list?limit=1000`),
+  ]);
+
+  const studentsList = extractRecords(studentsPayload, ["students", "data"]);
+
+  let totalMale = 0;
+  let totalFemale = 0;
+  const genderByClass = new Map<string, { male: number; female: number }>();
+
+  for (const row of studentsList) {
+    const kind = classifyGender(row.gender ?? row.sex ?? row.student_gender);
+    if (kind === "male") totalMale += 1;
+    if (kind === "female") totalFemale += 1;
+
+    const cid = String(row.class_id ?? row.current_class_id ?? "");
+    if (cid) {
+      const cur = genderByClass.get(cid) || { male: 0, female: 0 };
+      if (kind === "male") cur.male += 1;
+      if (kind === "female") cur.female += 1;
+      genderByClass.set(cid, cur);
+    }
+  }
+
+  const teachersList =
+    extractRecords(teachersMainPayload, ["teachers", "staff", "data"]).length > 0
+      ? extractRecords(teachersMainPayload, ["teachers", "staff", "data"])
+      : extractRecords(teachersListPayload, ["teachers", "staff", "data"]);
+
+  let teacherMale = 0;
+  let teacherFemale = 0;
+  for (const tRow of teachersList) {
+    const kind = classifyGender(
+      tRow.gender ?? tRow.sex ?? tRow.teacher_gender ?? tRow.staff_gender
+    );
+    if (kind === "male") teacherMale += 1;
+    if (kind === "female") teacherFemale += 1;
+  }
+
+  const feeSrc = (feeRep || genRep || {}) as Record<string, unknown>;
+  const stuToday = (stuSum?.today || {}) as Record<string, unknown>;
+  const teaToday = (teaSum?.today || {}) as Record<string, unknown>;
+  const teaSummaryObj = (teaSum || {}) as Record<string, unknown>;
+
+  const rawTrend = Array.isArray(stuSum?.trend)
+    ? (stuSum.trend as unknown[])
+    : [];
+  const dailyTrend: DailyTrendPoint[] = rawTrend.map((item, idx) => {
+    const t = (item && typeof item === "object" ? item : {}) as Record<
+      string,
+      unknown
+    >;
+    const p = toNum(t.present ?? t.present_count, 0);
+    const l = toNum(t.leave ?? t.leave_count, 0);
+    const a = toNum(t.absent ?? t.absent_count, 0);
+    return {
+      date: String(t.date ?? `Day ${idx + 1}`),
+      present: p,
+      leave: l,
+      absent: a,
+      attendance_percentage: toNum(
+        t.attendance_percentage,
+        pct(p, p + l + a)
+      ),
+    };
+  });
+
+  const rawClasses = Array.isArray(stuSum?.classes)
+    ? (stuSum.classes as unknown[])
+    : [];
+
+  const classBreakdown: ClassBreakdownRow[] = rawClasses.map((item, idx) => {
+    const c = (item && typeof item === "object" ? item : {}) as Record<
+      string,
+      unknown
+    >;
+    const cid = String(c.class_id ?? c.id ?? idx);
+    const gCounts = genderByClass.get(cid) || { male: 0, female: 0 };
+    return {
+      class_id: cid,
+      class_name: String(c.class_name ?? c.name ?? `Class ${idx + 1}`),
+      total_students: toNum(c.total_students ?? c.total ?? c.student_count, 0),
+      male_count: gCounts.male,
+      female_count: gCounts.female,
+      present_count: toNum(c.present ?? c.present_count, 0),
+      leave_count: toNum(c.leave ?? c.leave_count, 0),
+      absent_count: toNum(c.absent ?? c.absent_count, 0),
+      yesterday_collection: toNum(
+        c.yesterday_collection ?? c.yesterday_amount ?? 0
+      ),
+    };
+  });
+
+  const stuTotal = toNum(
+    stuToday.total_enrolled_students ?? stuToday.total,
+    studentsList.length
+  );
+
+  const teaTotal = toNum(
+    teaToday.eligible_teachers ??
+      teaToday.total_teachers ??
+      teaToday.total ??
+      teaToday.expected,
+    teachersList.length
+  );
+
+  const resolvedTeacherMale =
+    teacherMale > 0
+      ? teacherMale
+      : toNum(teaToday.male ?? teaToday.male_count ?? teaSummaryObj.male_count, 0);
+
+  const resolvedTeacherFemale =
+    teacherFemale > 0
+      ? teacherFemale
+      : toNum(
+          teaToday.female ?? teaToday.female_count ?? teaSummaryObj.female_count,
+          0
+        );
+
+  const nextData: DashboardSummaryData = {
+    session_name: sessionName,
+    collection: {
+      total_collected: toNum(
+        feeSrc.total_collected ?? feeSrc.totalCollected ?? feeSrc.collected_total,
+        0
+      ),
+      today_collection: toNum(
+        feeSrc.today_collection ??
+          feeSrc.date_collection ??
+          (feeSrc.by_date as Record<string, unknown> | undefined)?.[dateStr],
+        0
+      ),
+      yesterday_collection: toNum(
+        feeSrc.yesterday_collection ??
+          feeSrc.yesterdayCollection ??
+          (feeSrc.by_date as Record<string, unknown> | undefined)?.[yesterdayStr],
+        0
+      ),
+      current_month_collection: toNum(
+        feeSrc.current_month_collection ??
+          feeSrc.month_collection ??
+          (feeSrc.by_month as Record<string, unknown> | undefined)?.[monthStr],
+        0
+      ),
+      pending_dues: toNum(
+        feeSrc.pending_dues ?? feeSrc.total_dues ?? feeSrc.pendingAmount,
+        0
+      ),
+    },
+    student_attendance: {
+      total: stuTotal,
+      male: totalMale,
+      female: totalFemale,
+      present: toNum(stuToday.present, 0),
+      leave: toNum(stuToday.leave, 0),
+      absent: toNum(stuToday.absent, 0),
+    },
+    teacher_attendance: {
+      total: teaTotal,
+      male: resolvedTeacherMale,
+      female: resolvedTeacherFemale,
+      present: toNum(teaToday.present, 0),
+      leave: toNum(teaToday.leave, 0),
+      absent: toNum(teaToday.absent, 0),
+    },
+    daily_trend: dailyTrend,
+    class_breakdown: classBreakdown,
+  };
+
+  return {
+    nextData,
+    warning: !sessionId
+      ? "Koi active academic session nahi mila — attendance summary ke liye academic session zaroori hai."
+      : null,
+  };
+}
+
 function DashboardContent() {
   const [data, setData] = useState<DashboardSummaryData>(EMPTY_DATA);
   const [loading, setLoading] = useState<boolean>(true);
@@ -260,245 +506,9 @@ function DashboardContent() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const yesterdayStr = shiftDateIso(dateStr, -1);
-      const monthStr = dateStr.slice(0, 7);
-
-      const safeJson = async (url: string) => {
-        try {
-          const r = await fetch(url, { cache: "no-store" });
-          if (!r.ok) return null;
-          return await r.json();
-        } catch {
-          return null;
-        }
-      };
-
-      const sessionsPayload = await safeJson("/api/academic-sessions");
-      const sessionsList = extractRecords(sessionsPayload, ["sessions", "data"]);
-
-      const activeSession =
-        sessionsList.find((s) => Boolean(s.is_active)) || sessionsList[0] || null;
-
-      const sessionId = activeSession?.id ? String(activeSession.id) : "";
-      const sessionName = activeSession?.session_name
-        ? String(activeSession.session_name)
-        : "Current Session";
-      const sessionStart =
-        typeof activeSession?.start_date === "string"
-          ? activeSession.start_date.slice(0, 10)
-          : undefined;
-      const sessionEnd =
-        typeof activeSession?.end_date === "string"
-          ? activeSession.end_date.slice(0, 10)
-          : undefined;
-
-      const effectiveToday = clampDate(dateStr, sessionStart, sessionEnd);
-      const monthStartRaw = `${effectiveToday.slice(0, 7)}-01`;
-      const rangeFrom = clampDate(monthStartRaw, sessionStart, sessionEnd);
-      const rangeTo = clampDate(effectiveToday, rangeFrom, sessionEnd);
-
-      const stuSummaryUrl = sessionId
-        ? `/api/attendance/summary?academic_session_id=${encodeURIComponent(
-            sessionId
-          )}&today=${encodeURIComponent(effectiveToday)}&date_from=${encodeURIComponent(
-            rangeFrom
-          )}&date_to=${encodeURIComponent(rangeTo)}`
-        : null;
-
-      const teaSummaryUrl = `/api/teacher-attendance/summary?today=${encodeURIComponent(
-        dateStr
-      )}&date_from=${encodeURIComponent(
-        `${dateStr.slice(0, 7)}-01`
-      )}&date_to=${encodeURIComponent(dateStr)}`;
-
-      const [
-        feeRep,
-        genRep,
-        stuSum,
-        teaSum,
-        studentsPayload,
-        teachersMainPayload,
-        teachersListPayload,
-      ] = await Promise.all([
-        safeJson(`/api/fees/summary?date=${encodeURIComponent(dateStr)}`),
-        safeJson(`/api/reports?date=${encodeURIComponent(dateStr)}`),
-        stuSummaryUrl ? safeJson(stuSummaryUrl) : Promise.resolve(null),
-        safeJson(teaSummaryUrl),
-        safeJson(`/api/students/list?limit=1000`),
-        safeJson(`/api/teachers?limit=1000`),
-        safeJson(`/api/teachers/list?limit=1000`),
-      ]);
-
-      const studentsList = extractRecords(studentsPayload, ["students", "data"]);
-
-      let totalMale = 0;
-      let totalFemale = 0;
-      const genderByClass = new Map<string, { male: number; female: number }>();
-
-      for (const row of studentsList) {
-        const kind = classifyGender(row.gender ?? row.sex ?? row.student_gender);
-        if (kind === "male") totalMale += 1;
-        if (kind === "female") totalFemale += 1;
-
-        const cid = String(row.class_id ?? row.current_class_id ?? "");
-        if (cid) {
-          const cur = genderByClass.get(cid) || { male: 0, female: 0 };
-          if (kind === "male") cur.male += 1;
-          if (kind === "female") cur.female += 1;
-          genderByClass.set(cid, cur);
-        }
-      }
-
-      const teachersList =
-        extractRecords(teachersMainPayload, ["teachers", "staff", "data"]).length > 0
-          ? extractRecords(teachersMainPayload, ["teachers", "staff", "data"])
-          : extractRecords(teachersListPayload, ["teachers", "staff", "data"]);
-
-      let teacherMale = 0;
-      let teacherFemale = 0;
-      for (const tRow of teachersList) {
-        const kind = classifyGender(
-          tRow.gender ?? tRow.sex ?? tRow.teacher_gender ?? tRow.staff_gender
-        );
-        if (kind === "male") teacherMale += 1;
-        if (kind === "female") teacherFemale += 1;
-      }
-
-      const feeSrc = (feeRep || genRep || {}) as Record<string, unknown>;
-      const stuToday = (stuSum?.today || {}) as Record<string, unknown>;
-      const teaToday = (teaSum?.today || {}) as Record<string, unknown>;
-      const teaSummaryObj = (teaSum || {}) as Record<string, unknown>;
-
-      const rawTrend = Array.isArray(stuSum?.trend)
-        ? (stuSum.trend as unknown[])
-        : [];
-      const dailyTrend: DailyTrendPoint[] = rawTrend.map((item, idx) => {
-        const t = (item && typeof item === "object" ? item : {}) as Record<
-          string,
-          unknown
-        >;
-        const p = toNum(t.present ?? t.present_count, 0);
-        const l = toNum(t.leave ?? t.leave_count, 0);
-        const a = toNum(t.absent ?? t.absent_count, 0);
-        return {
-          date: String(t.date ?? `Day ${idx + 1}`),
-          present: p,
-          leave: l,
-          absent: a,
-          attendance_percentage: toNum(
-            t.attendance_percentage,
-            pct(p, p + l + a)
-          ),
-        };
-      });
-
-      const rawClasses = Array.isArray(stuSum?.classes)
-        ? (stuSum.classes as unknown[])
-        : [];
-
-      const classBreakdown: ClassBreakdownRow[] = rawClasses.map((item, idx) => {
-        const c = (item && typeof item === "object" ? item : {}) as Record<
-          string,
-          unknown
-        >;
-        const cid = String(c.class_id ?? c.id ?? idx);
-        const gCounts = genderByClass.get(cid) || { male: 0, female: 0 };
-        return {
-          class_id: cid,
-          class_name: String(c.class_name ?? c.name ?? `Class ${idx + 1}`),
-          total_students: toNum(c.total_students ?? c.total ?? c.student_count, 0),
-          male_count: gCounts.male,
-          female_count: gCounts.female,
-          present_count: toNum(c.present ?? c.present_count, 0),
-          leave_count: toNum(c.leave ?? c.leave_count, 0),
-          absent_count: toNum(c.absent ?? c.absent_count, 0),
-          yesterday_collection: toNum(
-            c.yesterday_collection ?? c.yesterday_amount ?? 0
-          ),
-        };
-      });
-
-      const stuTotal = toNum(
-        stuToday.total_enrolled_students ?? stuToday.total,
-        studentsList.length
-      );
-
-      const teaTotal = toNum(
-        teaToday.eligible_teachers ??
-          teaToday.total_teachers ??
-          teaToday.total ??
-          teaToday.expected,
-        teachersList.length
-      );
-
-      const resolvedTeacherMale =
-        teacherMale > 0
-          ? teacherMale
-          : toNum(teaToday.male ?? teaToday.male_count ?? teaSummaryObj.male_count, 0);
-
-      const resolvedTeacherFemale =
-        teacherFemale > 0
-          ? teacherFemale
-          : toNum(
-              teaToday.female ?? teaToday.female_count ?? teaSummaryObj.female_count,
-              0
-            );
-
-      setData({
-        session_name: sessionName,
-        collection: {
-          total_collected: toNum(
-            feeSrc.total_collected ?? feeSrc.totalCollected ?? feeSrc.collected_total,
-            0
-          ),
-          today_collection: toNum(
-            feeSrc.today_collection ??
-              feeSrc.date_collection ??
-              (feeSrc.by_date as Record<string, unknown> | undefined)?.[dateStr],
-            0
-          ),
-          yesterday_collection: toNum(
-            feeSrc.yesterday_collection ??
-              feeSrc.yesterdayCollection ??
-              (feeSrc.by_date as Record<string, unknown> | undefined)?.[yesterdayStr],
-            0
-          ),
-          current_month_collection: toNum(
-            feeSrc.current_month_collection ??
-              feeSrc.month_collection ??
-              (feeSrc.by_month as Record<string, unknown> | undefined)?.[monthStr],
-            0
-          ),
-          pending_dues: toNum(
-            feeSrc.pending_dues ?? feeSrc.total_dues ?? feeSrc.pendingAmount,
-            0
-          ),
-        },
-        student_attendance: {
-          total: stuTotal,
-          male: totalMale,
-          female: totalFemale,
-          present: toNum(stuToday.present, 0),
-          leave: toNum(stuToday.leave, 0),
-          absent: toNum(stuToday.absent, 0),
-        },
-        teacher_attendance: {
-          total: teaTotal,
-          male: resolvedTeacherMale,
-          female: resolvedTeacherFemale,
-          present: toNum(teaToday.present, 0),
-          leave: toNum(teaToday.leave, 0),
-          absent: toNum(teaToday.absent, 0),
-        },
-        daily_trend: dailyTrend,
-        class_breakdown: classBreakdown,
-      });
-
-      if (!sessionId) {
-        setErrorMsg(
-          "Koi active academic session nahi mila — attendance summary ke liye academic session zaroori hai."
-        );
-      }
+      const { nextData, warning } = await requestDashboardData(dateStr);
+      setData(nextData);
+      setErrorMsg(warning);
     } catch (err: unknown) {
       setErrorMsg(
         err instanceof Error ? err.message : "Dashboard data load nahi ho saka."
@@ -509,8 +519,28 @@ function DashboardContent() {
   }, []);
 
   useEffect(() => {
-    fetchDashboard(selectedDate);
-  }, [fetchDashboard, selectedDate]);
+    let active = true;
+
+    requestDashboardData(selectedDate)
+      .then(({ nextData, warning }) => {
+        if (!active) return;
+        setData(nextData);
+        setErrorMsg(warning);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setErrorMsg(
+          err instanceof Error ? err.message : "Dashboard data load nahi ho saka."
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedDate]);
 
   const filteredClasses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -682,7 +712,7 @@ function DashboardContent() {
 
               <button
                 type="button"
-                onClick={() => fetchDashboard(selectedDate)}
+                onClick={() => void fetchDashboard(selectedDate)}
                 disabled={loading}
                 className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-4.5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-white shadow-lg shadow-indigo-600/25 transition hover:scale-[1.02] hover:brightness-105 disabled:opacity-60"
               >
